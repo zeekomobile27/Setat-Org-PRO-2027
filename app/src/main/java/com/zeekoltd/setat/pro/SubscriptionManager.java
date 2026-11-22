@@ -68,7 +68,7 @@ public final class SubscriptionManager {
         if (initialized) return;
         try {
             PurchasesConfiguration configuration = new PurchasesConfiguration.Builder(appContext, PUBLIC_API_KEY)
-                    .entitlementVerificationMode(EntitlementVerificationMode.ENFORCED)
+                    .entitlementVerificationMode(EntitlementVerificationMode.INFORMATIONAL)
                     .build();
             Purchases.configure(configuration);
             Purchases.getSharedInstance().setUpdatedCustomerInfoListener(updatedCustomerInfoListener);
