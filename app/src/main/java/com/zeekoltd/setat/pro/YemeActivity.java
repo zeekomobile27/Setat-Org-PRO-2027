@@ -362,7 +362,7 @@ public class YemeActivity extends AppCompatActivity {
         loadSetsFromCache();
         loadSetsFromFirebase();
 
-        yandexAdsHelper.initialize(() -> {
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> {
             runOnUiThread(() -> {
                 yandexAdsHelper.loadInterstitialAdSilent();
             });

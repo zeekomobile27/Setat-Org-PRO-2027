@@ -57,7 +57,7 @@ public class YandexAdsHelper {
         return instance;
     }
 
-    public static boolean isInitialized() { return instance != null; }
+    public static boolean isInitialized() { return sdkInitialized; }
 
     public static void destroyInstance() {
         if (instance != null) {
@@ -78,7 +78,19 @@ public class YandexAdsHelper {
     private Application application;
     private volatile boolean isSdkInitialized = sdkInitialized;
     private volatile boolean isInitializing;
+    private volatile boolean isSubscriptionGatePending;
     private final ArrayList<Runnable> pendingInitTasks = new ArrayList<>();
+    private final SubscriptionManager.StatusListener subscriptionListener = active -> {
+        if (active) {
+            dismissAdDialog();
+            destroyBanner();
+            destroyInterstitial();
+            destroyRewarded();
+        } else if (SubscriptionManager.getInstance().isStatusResolved()
+                && !isSdkInitialized && !isInitializing && !isSubscriptionGatePending) {
+            initializeSdkAfterSubscriptionCheck();
+        }
+    };
     private String currentLang = "ar";
 
     private InterstitialAdLoader interstitialAdLoader;
@@ -116,6 +128,7 @@ public class YandexAdsHelper {
         density = activity.getResources().getDisplayMetrics().density;
         handler = new Handler(Looper.getMainLooper());
         registerRewardedTransitionCallbacks(activity.getApplication());
+        SubscriptionManager.getInstance().addStatusListener(subscriptionListener);
     }
 
     private String tr(String arabic, String english) { return "en".equals(currentLang) ? english : arabic; }
@@ -125,6 +138,28 @@ public class YandexAdsHelper {
 
     public void initialize(OnAdsInitializedListener listener) {
         if (listener != null) pendingInitTasks.add(listener::onInitialized);
+        if (SubscriptionManager.getInstance().isProActive()) { executePendingTasks(); return; }
+        if (isSdkInitialized || sdkInitialized) {
+            isSdkInitialized = true;
+            executePendingTasks();
+            return;
+        }
+        if (isInitializing || isSubscriptionGatePending) return;
+        isSubscriptionGatePending = true;
+        SubscriptionManager.getInstance().checkSubscriptionStatus(isPro -> {
+            isSubscriptionGatePending = false;
+            if (isPro || SubscriptionManager.getInstance().isProActive()) {
+                executePendingTasks();
+                return;
+            }
+            if (!SubscriptionManager.getInstance().isStatusResolved()) return;
+            initializeSdkAfterSubscriptionCheck();
+        });
+    }
+
+    private void initializeSdkAfterSubscriptionCheck() {
+        if (!SubscriptionManager.getInstance().isStatusResolved()) return;
+        if (SubscriptionManager.getInstance().isProActive()) { executePendingTasks(); return; }
         if (isSdkInitialized || sdkInitialized) {
             isSdkInitialized = true;
             executePendingTasks();
@@ -141,9 +176,7 @@ public class YandexAdsHelper {
             sdkInitialized = true;
             isSdkInitialized = true;
             isInitializing = false;
-            handler.post(() -> {
-                executePendingTasks();
-            });
+            handler.post(this::executePendingTasks);
         });
     }
 
@@ -161,9 +194,10 @@ public class YandexAdsHelper {
         isShowingAdDialog = false;
     }
 
-    public boolean isInterstitialLoading() { return isInterstitialLoading; }
+    public boolean isInterstitialLoading() { return !SubscriptionManager.getInstance().isProActive() && isInterstitialLoading; }
 
     public void loadInterstitialAdSilent() {
+        if (SubscriptionManager.getInstance().isProActive()) return;
         if (!isSdkInitialized) { initialize(this::loadInterstitialAdSilent); return; }
         if (isInterstitialLoaded || isInterstitialLoading) return;
         Activity activity = getActivity();
@@ -172,6 +206,7 @@ public class YandexAdsHelper {
         if (interstitialAdLoader == null) interstitialAdLoader = new InterstitialAdLoader(activity.getApplicationContext());
         interstitialAdLoader.loadAd(new AdRequest.Builder(INTERSTITIAL_AD_UNIT_ID).build(), new InterstitialAdLoadListener() {
             @Override public void onAdLoaded(@NonNull InterstitialAd ad) {
+                if (SubscriptionManager.getInstance().isProActive()) { ad.setAdEventListener(null); return; }
                 mInterstitialAd = ad; isInterstitialLoaded = true; isInterstitialLoading = false;
                 android.util.Log.d("YandexAds", "Interstitial loaded successfully");
             }
@@ -183,6 +218,7 @@ public class YandexAdsHelper {
     }
 
     public void showInterstitialAd(final Runnable onAdClosed) {
+        if (SubscriptionManager.getInstance().isProActive()) { if (onAdClosed != null) onAdClosed.run(); return; }
         Activity activity = getActivity();
         if (mInterstitialAd == null || !isInterstitialLoaded || activity == null || !isActivityValid()) {
             if (onAdClosed != null) onAdClosed.run();
@@ -208,9 +244,10 @@ public class YandexAdsHelper {
         ad.show(activity);
     }
 
-    public boolean isInterstitialReady() { return isInterstitialLoaded && mInterstitialAd != null; }
+    public boolean isInterstitialReady() { return !SubscriptionManager.getInstance().isProActive() && isInterstitialLoaded && mInterstitialAd != null; }
 
     private void startRewardedAdLoad() {
+        if (SubscriptionManager.getInstance().isProActive()) { dispatchRewardedActionOnce(); return; }
         // Rewarded requests are permitted only while the user is waiting after tapping Watch Ad.
         if (!waitingForRewardedAd) return;
         if (!isSdkInitialized) {
@@ -230,6 +267,7 @@ public class YandexAdsHelper {
             rewardedAdLoader.loadAd(new AdRequest.Builder(REWARDED_AD_UNIT_ID).build(), new RewardedAdLoadListener() {
             @Override public void onAdLoaded(@NonNull RewardedAd ad) {
                 handler.post(() -> {
+                    if (SubscriptionManager.getInstance().isProActive()) { ad.setAdEventListener(null); return; }
                     // A timed-out/cancelled request is invalidated. Never keep or show a late ad.
                     if (requestGeneration != rewardedRequestGeneration || !isRewardedLoading || !waitingForRewardedAd) {
                         ad.setAdEventListener(null);
@@ -275,6 +313,16 @@ public class YandexAdsHelper {
     }
 
     public void showRewardedAd(OnRewardEarnedListener rewardListener) {
+        if (SubscriptionManager.getInstance().isProActive()) {
+            String url = pendingUrlAfterAd;
+            pendingUrlAfterAd = "";
+            pendingRewardListener = null;
+            if (currentAdDialog != null) safeDismissDialog(currentAdDialog);
+            currentAdDialog = null; isShowingAdDialog = false;
+            if (rewardListener != null) rewardListener.onRewardEarned(url == null ? "" : url);
+            else if (url != null && !url.trim().isEmpty()) openDownloadUrl(url);
+            return;
+        }
         if (isShowingRewardedAd || isDialogLoading) return;
         pendingRewardListener = rewardListener;
         if (isRewardLoaded && mRewardedAd != null) {
@@ -303,6 +351,7 @@ public class YandexAdsHelper {
     }
 
     private void presentLoadedRewardedAd() {
+        if (SubscriptionManager.getInstance().isProActive()) { dispatchRewardedActionOnce(); return; }
         Activity activity = getActivity();
         RewardedAd ad = mRewardedAd;
         if (activity == null || !isActivityValid() || ad == null || !isRewardLoaded || isShowingRewardedAd) {
@@ -395,7 +444,7 @@ public class YandexAdsHelper {
         isRewardedLoading = false;
     }
 
-    public boolean isRewardedReady() { return isRewardLoaded && mRewardedAd != null; }
+    public boolean isRewardedReady() { return !SubscriptionManager.getInstance().isProActive() && isRewardLoaded && mRewardedAd != null; }
 
     public void destroyInterstitial() {
         if (mInterstitialAd != null) mInterstitialAd.setAdEventListener(null);
@@ -419,9 +468,16 @@ public class YandexAdsHelper {
     }
 
     public void loadBannerAd(FrameLayout container, ImageView placeholder) {
+        if (SubscriptionManager.getInstance().isProActive()) {
+            if (container != null) container.setVisibility(View.GONE);
+            if (placeholder != null) placeholder.setVisibility(View.GONE);
+            return;
+        }
         Activity activity = getActivity();
         if (activity == null || !isSdkInitialized || container == null) return;
         destroyBanner();
+        container.setVisibility(View.VISIBLE);
+        if (placeholder != null) placeholder.setVisibility(View.VISIBLE);
         bannerRetryCount = 0;
         mBannerAdView = new BannerAdView(activity);
         bannerContainer = container;
@@ -442,7 +498,7 @@ public class YandexAdsHelper {
                     long delay = bannerRetryCount == 0 ? 60_000L : 120_000L;
                     bannerRetryCount++;
                     bannerRetryRunnable = () -> {
-                        if (mBannerAdView != null && isActivityValid()) {
+                        if (!SubscriptionManager.getInstance().isProActive() && mBannerAdView != null && isActivityValid()) {
                             mBannerAdView.loadAd(new AdRequest.Builder(BANNER_AD_UNIT_ID).build());
                         }
                     };
@@ -459,6 +515,7 @@ public class YandexAdsHelper {
     }
 
     public void destroyBanner() {
+        if (bannerContainer != null) bannerContainer.setVisibility(View.GONE);
         if (bannerRetryRunnable != null) {
             handler.removeCallbacks(bannerRetryRunnable);
             bannerRetryRunnable = null;
@@ -530,6 +587,11 @@ public class YandexAdsHelper {
     // ============================================================
 
     public void showAdDialog(final String url, final OnRewardEarnedListener rewardListener) {
+        if (SubscriptionManager.getInstance().isProActive()) {
+            if (rewardListener != null) rewardListener.onRewardEarned(url == null ? "" : url);
+            else openDownloadUrl(url);
+            return;
+        }
         Activity activity = getActivity();
         if (activity == null || !isActivityValid()) return;
         if (isShowingAdDialog || isShowingRewardedAd || isDialogLoading) return;
@@ -595,6 +657,7 @@ public class YandexAdsHelper {
     // 5. نافذة انتظار الإعلان المكافئ
     // ============================================================
     private boolean showAdLoadingDialog() {
+        if (SubscriptionManager.getInstance().isProActive()) return false;
         Activity activity = getActivity();
         if (activity == null || !isActivityValid()) return false;
         if (adLoadingDialog != null && adLoadingDialog.isShowing()) return true;
@@ -629,6 +692,7 @@ public class YandexAdsHelper {
     }
 
     private void scheduleRewardedWaitTimeout() {
+        if (SubscriptionManager.getInstance().isProActive()) return;
         cancelRewardedWaitTimeout();
         rewardedLoadTimeoutRunnable = () -> {
             if (!waitingForRewardedAd || !isDialogLoading) return;
@@ -666,6 +730,7 @@ public class YandexAdsHelper {
     // 6. نافذة خطأ تحميل الإعلان
     // ============================================================
     private void showAdLoadErrorDialog(boolean timedOut) {
+        if (SubscriptionManager.getInstance().isProActive()) return;
         Activity activity = getActivity();
         if (activity == null || !isActivityValid()) return;
         isDialogLoading = false;
@@ -745,6 +810,7 @@ public class YandexAdsHelper {
     }
 
     public void openDownloadUrl(String url) {
+        // Opening a user-requested download URL remains valid for Pro users; no ad is involved.
         Activity activity = getActivity();
         if (activity == null || !isActivityValid() || url == null || url.trim().isEmpty()) {
             onRewardedExternalLaunchFailed();
@@ -801,12 +867,14 @@ public class YandexAdsHelper {
         isDialogTimedOut = false;
         handler.removeCallbacksAndMessages(null);
         dismissAdDialog();
+        SubscriptionManager.getInstance().removeStatusListener(subscriptionListener);
         if (application != null && rewardedTransitionLifecycleCallbacks != null) {
             application.unregisterActivityLifecycleCallbacks(rewardedTransitionLifecycleCallbacks);
             rewardedTransitionLifecycleCallbacks = null;
         }
         isSdkInitialized = false;
         isInitializing = false;
+        isSubscriptionGatePending = false;
         pendingInitTasks.clear();
     }
 

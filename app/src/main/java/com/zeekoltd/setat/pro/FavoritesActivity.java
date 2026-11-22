@@ -268,7 +268,7 @@ public class FavoritesActivity extends AppCompatActivity {
 
         loadSetsFromCache();
 
-        yandexAdsHelper.initialize(() -> runOnUiThread(() -> {}));
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> runOnUiThread(() -> {}));
     }
 
     private void setupGlobalFrameLayouts() {}

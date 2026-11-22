@@ -95,7 +95,7 @@ public class SupportChatActivity extends AppCompatActivity {
         // 🌟 تهيئة وتجهيز مساعد الإعلانات 🌟
         yandexAdsHelper = YandexAdsHelper.getInstance(this);
         yandexAdsHelper.setCurrentLanguage(currentLang);
-        yandexAdsHelper.initialize(() -> runOnUiThread(() -> {}));
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> runOnUiThread(() -> {}));
 
         if (roomUid == null || roomUid.isEmpty()) {
             if (user != null) {

@@ -361,7 +361,7 @@ public class SetatdabakatActivity extends AppCompatActivity {
         loadSetsFromCache();
         loadSetsFromFirebase();
 
-        yandexAdsHelper.initialize(() -> runOnUiThread(() -> {}));
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> runOnUiThread(() -> {}));
     }
 
     private void setupGlobalFrameLayouts() {}

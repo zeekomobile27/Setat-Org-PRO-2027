@@ -161,7 +161,7 @@ public class SearchActivity extends AppCompatActivity {
 
         yandexAdsHelper = YandexAdsHelper.getInstance(this);
         yandexAdsHelper.setCurrentLanguage(currentLang);
-        yandexAdsHelper.initialize(() -> runOnUiThread(() -> yandexAdsHelper.loadInterstitialAdSilent()));
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> runOnUiThread(() -> yandexAdsHelper.loadInterstitialAdSilent()));
 
         viewPagerSets = findViewById(R.id.viewPagerSets);
         viewPagerSets.setOrientation(ViewPager2.ORIENTATION_VERTICAL);

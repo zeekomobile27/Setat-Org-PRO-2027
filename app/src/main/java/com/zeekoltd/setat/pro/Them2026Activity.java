@@ -292,7 +292,7 @@ public class Them2026Activity extends AppCompatActivity {
         loadThemesFromCache();
         loadThemesFromFirebase();
 
-        yandexAdsHelper.initialize(() -> {
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> {
             runOnUiThread(() -> {
                 yandexAdsHelper.loadInterstitialAdSilent();
             });

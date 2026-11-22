@@ -28,6 +28,7 @@ public class MyApplication extends Application {
         updateResources(this);
 
         FirebaseApp.initializeApp(this);
+        SubscriptionManager.getInstance().initialize(this);
 
         AppMetricaConfig metricaConfig = AppMetricaConfig.newConfigBuilder(
                 "5454e1a6-df0d-4d74-baa4-34d0c1fcb221").build();

@@ -213,7 +213,7 @@ public class OrgPianoActivity extends AppCompatActivity {
         // 🚀 تهيئة نظام الإعلانات وتحميل البانر فقط
         yandexAdsHelper = YandexAdsHelper.getInstance(this);
         yandexAdsHelper.setCurrentLanguage(currentLang);
-        yandexAdsHelper.initialize(() -> {
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> {
             runOnUiThread(() -> {
                 FrameLayout bannerContainer = findViewById(R.id.adBannerContainer);
                 if (bannerContainer != null && bannerContainer.getChildCount() > 0) {

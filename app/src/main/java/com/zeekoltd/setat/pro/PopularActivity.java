@@ -331,7 +331,7 @@ public class PopularActivity extends AppCompatActivity {
         loadSetsFromCache();
         loadTop10PopularSets(); // جلب السيتات من جميع الأقسام
 
-        yandexAdsHelper.initialize(() -> {
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> {
             runOnUiThread(() -> yandexAdsHelper.loadInterstitialAdSilent());
         });
     }

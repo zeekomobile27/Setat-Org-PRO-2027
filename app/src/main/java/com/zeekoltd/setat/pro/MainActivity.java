@@ -90,6 +90,11 @@ public class MainActivity extends AppCompatActivity {
     private View mainContentView;
     
     private YandexAdsHelper yandexAdsHelper;
+    private final Handler subscriptionUiHandler = new Handler(Looper.getMainLooper());
+    private final SubscriptionManager.StatusListener subscriptionStatusListener = this::onSubscriptionStatusChanged;
+    private boolean promoDialogShowing;
+    private volatile boolean subscriptionStatusChecked;
+    private Runnable promoTimerRunnable;
     private static int adSkipCounter = 0;
 
     public FirebaseAuth mAuth; 
@@ -468,11 +473,14 @@ public class MainActivity extends AppCompatActivity {
             }
         };
         
-        yandexAdsHelper = YandexAdsHelper.getInstance(this);
-        yandexAdsHelper.setCurrentLanguage(currentLang);
-        yandexAdsHelper.initialize(() -> runOnUiThread(() -> yandexAdsHelper.loadInterstitialAdSilent()));
-        
+        SubscriptionManager.getInstance().addStatusListener(subscriptionStatusListener);
+        AdFreePromoManager.beginSession(this);
         setupUI();
+        SubscriptionManager.getInstance().checkSubscriptionStatus(isPro -> {
+            subscriptionStatusChecked = true;
+            if (!isPro && SubscriptionManager.getInstance().isStatusResolved() && !isFinishing() && !isDestroyed()) initializeCommercialAds();
+        });
+        scheduleAdFreePromoTimer();
         setupFirebaseAndNetwork();
         loadProfileImage();
         loadUserHeaderInfo();
@@ -1115,7 +1123,10 @@ public class MainActivity extends AppCompatActivity {
         if (tvExclusiveSetTitle != null) tvExclusiveSetTitle.setText(tr("سيتات حصرية منوعة 🔥", "Various Exclusive Sets 🔥"));
         
         TextView tvSearchHint = findViewById(R.id.tvSearchHint);
-        if (tvSearchHint != null) tvSearchHint.setText(tr("ابحث عن سيتات أو إيقاعات أو أصوات ...", "Search for musical sets..."));
+        if (tvSearchHint != null) tvSearchHint.setText(tr("ابحث عن سيت...", "Search sets..."));
+        View removeAdsClick = findViewById(R.id.btnRemoveAdsClick);
+        if (removeAdsClick != null) removeAdsClick.setOnClickListener(v -> SubscriptionDialogHelper.show(this, currentLang));
+        updateSubscriptionButton(SubscriptionManager.getInstance().isProActive());
 
         TextView tvFavoritesText = findViewById(R.id.tvFavoritesText);
         if (tvFavoritesText != null) tvFavoritesText.setText(tr("المفضلة", "Favorites"));
@@ -1329,6 +1340,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void navigateWithAd(Class<?> targetActivity) {
+        if (SubscriptionManager.getInstance().isProActive()) {
+            navigateWithoutAd(targetActivity);
+            return;
+        }
         // The shared helper may still hold the Activity reference of the
         // previously opened screen. Refresh it before trying to show a full-screen ad.
         yandexAdsHelper = YandexAdsHelper.getInstance(this);
@@ -1395,21 +1410,89 @@ public class MainActivity extends AppCompatActivity {
         super.onResume(); 
         // Restore MainActivity as the host when returning from a category screen,
         // then preload the next interstitial without changing the existing frequency.
-        yandexAdsHelper = YandexAdsHelper.getInstance(this);
-        if (!yandexAdsHelper.isInterstitialReady() && !yandexAdsHelper.isInterstitialLoading()) {
-            yandexAdsHelper.loadInterstitialAdSilent();
-        }
+        SubscriptionManager.getInstance().checkSubscriptionStatus(isPro -> {
+            if (isFinishing() || isDestroyed()) return;
+            subscriptionStatusChecked = true;
+            if (!isPro && SubscriptionManager.getInstance().isStatusResolved()) initializeCommercialAds();
+            else if (isPro) YandexAdsHelper.destroyInstance();
+            subscriptionUiHandler.postDelayed(() -> maybeShowAdFreePromo(false), 1500L);
+        });
         String savedLang = getSharedPreferences("app_prefs", MODE_PRIVATE).getString("app_language", "ar");
         if (!savedLang.equals(currentLang)) {
             refreshLanguageSmoothly();
         }
-        if(yandexAdsHelper != null) yandexAdsHelper.onResume();
+        if(yandexAdsHelper != null && !SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.onResume();
         if (playStoreExperience != null) {
             playStoreExperience.checkForRequiredUpdate();
             scheduleEligibleReviewRequest();
         }
         // Initial account UI is loaded in initializeLogic(); auth changes are handled
         // by authStateListener, avoiding duplicate image/database work on every resume.
+    }
+
+    private void initializeCommercialAds() {
+        if (SubscriptionManager.getInstance().isProActive() || !SubscriptionManager.getInstance().isStatusResolved() || isFinishing() || isDestroyed()) return;
+        yandexAdsHelper = YandexAdsHelper.getInstance(this);
+        if (yandexAdsHelper == null) return;
+        yandexAdsHelper.setCurrentLanguage(currentLang);
+        if (!yandexAdsHelper.isInitialized()) {
+            yandexAdsHelper.initialize(() -> runOnUiThread(() -> {
+                if (!SubscriptionManager.getInstance().isProActive() && yandexAdsHelper != null) {
+                    yandexAdsHelper.loadInterstitialAdSilent();
+                }
+            }));
+        } else if (!yandexAdsHelper.isInterstitialReady() && !yandexAdsHelper.isInterstitialLoading()) {
+            yandexAdsHelper.loadInterstitialAdSilent();
+        }
+    }
+
+    private void onSubscriptionStatusChanged(boolean active) {
+        if (isFinishing() || isDestroyed()) return;
+        updateSubscriptionButton(active);
+        if (active) {
+            YandexAdsHelper.destroyInstance();
+            yandexAdsHelper = null;
+            if (promoTimerRunnable != null) subscriptionUiHandler.removeCallbacks(promoTimerRunnable);
+        } else if (subscriptionStatusChecked && SubscriptionManager.getInstance().isStatusResolved()) {
+            initializeCommercialAds();
+        }
+    }
+
+    private void updateSubscriptionButton(boolean active) {
+        TextView title = findViewById(R.id.tvRemoveAdsTitle);
+        ImageView icon = findViewById(R.id.imgRemoveAdsIcon);
+        if (title == null || icon == null) return;
+        title.setText(active ? tr("VIP مفعل 👑", "VIP Active 👑") : tr("إزالة الإعلانات", "Remove Ads"));
+        title.setTextColor(active ? Color.parseColor("#FFD700") : Color.WHITE);
+        title.setShadowLayer(2f, 1f, 1f, Color.BLACK);
+        icon.setVisibility(active ? View.GONE : View.VISIBLE);
+        icon.setImageResource(R.drawable.ic_remove_ads);
+        icon.setColorFilter(Color.parseColor("#FFD700"));
+        View click = findViewById(R.id.btnRemoveAdsClick);
+        if (click != null) click.setOnClickListener(v -> {
+            if (SubscriptionManager.getInstance().isProActive()) SubscriptionDialogHelper.showActiveMembership(this, currentLang);
+            else SubscriptionDialogHelper.show(this, currentLang);
+        });
+    }
+
+    private void scheduleAdFreePromoTimer() {
+        if (promoTimerRunnable != null) subscriptionUiHandler.removeCallbacks(promoTimerRunnable);
+        promoTimerRunnable = () -> maybeShowAdFreePromo(true);
+        subscriptionUiHandler.postDelayed(promoTimerRunnable, 35_000L);
+    }
+
+    private void maybeShowAdFreePromo(boolean timerTrigger) {
+        if (promoDialogShowing || isFinishing() || isDestroyed() || !AdFreePromoManager.isEligible(this)) return;
+        if (!timerTrigger && !(this instanceof MainActivity)) return;
+        if (currentSmartDialog != null && currentSmartDialog.isShowing()) return;
+        if (!getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("welcome_update_2027_shown", false)) return;
+        if (playStoreExperience != null && playStoreExperience.isUpdateFlowActive()) return;
+        // Avoid stacking over an unrelated platform or app dialog.
+        if (!hasWindowFocus()) return;
+        promoDialogShowing = true;
+        AdFreePromoManager.markShown(this);
+        SubscriptionDialogHelper.show(this, currentLang);
+        subscriptionUiHandler.postDelayed(() -> promoDialogShowing = false, 800L);
     }
 
     private void scheduleEligibleReviewRequest() {
@@ -1444,6 +1527,9 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() { 
         super.onDestroy();
         if (reviewPromptRunnable != null) playStoreHandler.removeCallbacks(reviewPromptRunnable);
+        if (promoTimerRunnable != null) subscriptionUiHandler.removeCallbacks(promoTimerRunnable);
+        subscriptionUiHandler.removeCallbacksAndMessages(null);
+        SubscriptionManager.getInstance().removeStatusListener(subscriptionStatusListener);
         hideGoogleAuthBlocker();
         dismissGoogleLoadingDialog();
         if (mAuth != null && authStateListener != null) {
