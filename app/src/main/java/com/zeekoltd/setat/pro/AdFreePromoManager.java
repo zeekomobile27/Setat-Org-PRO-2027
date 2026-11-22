@@ -27,7 +27,12 @@ public final class AdFreePromoManager {
     }
 
     public static boolean isEligible(Context context) {
-        if (SubscriptionManager.getInstance().isProActive() || !SubscriptionManager.getInstance().isStatusResolved()) return false;
+        return canAttemptThisSession(context) && SubscriptionManager.getInstance().isStatusResolved();
+    }
+
+    /** True when cadence/session rules permit an attempt; the subscription lookup may still be pending. */
+    public static boolean canAttemptThisSession(Context context) {
+        if (SubscriptionManager.getInstance().isProActive()) return false;
         SharedPreferences p = prefs(context);
         if (p.getInt(KEY_SESSIONS, 0) < 2 || p.getBoolean(KEY_SHOWN_SESSION, false)) return false;
         long cooldown = p.getInt(KEY_DISMISSED, 0) >= 2 ? BACKOFF_MS : COOLDOWN_MS;

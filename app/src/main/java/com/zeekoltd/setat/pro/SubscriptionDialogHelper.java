@@ -59,10 +59,16 @@ public final class SubscriptionDialogHelper {
         content.addView(icon, 0, iconParams);
         LinearLayout buttons = root.findViewById(R.id.dialogDynamicContainer);
         buttons.setVisibility(View.VISIBLE);
-        TextView subscribeText = addButton(activity, buttons, en ? "Loading price…" : "جاري تحميل السعر…", "#FFD700", null);
-        subscribeText.setTextSize(13);
-        subscribeText.setSingleLine(true);
-        subscribeText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout purchaseRow = new LinearLayout(activity);
+        purchaseRow.setOrientation(LinearLayout.HORIZONTAL);
+        purchaseRow.setGravity(Gravity.CENTER);
+        purchaseRow.setWeightSum(2f);
+        LinearLayout.LayoutParams purchaseRowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        purchaseRowParams.bottomMargin = dp(activity, 2);
+        buttons.addView(purchaseRow, purchaseRowParams);
+        TextView subscribeText = addCardButton(activity, purchaseRow,
+                en ? "Subscribe Now\nLoading price…" : "اشترك الآن\nجاري تحميل السعر…", "#FFD700", true);
         ProgressBar progress = new ProgressBar(activity);
         progress.setIndeterminate(true);
         progress.setVisibility(View.GONE);
@@ -108,7 +114,8 @@ public final class SubscriptionDialogHelper {
             });
         });
 
-        TextView restoreText = addButton(activity, buttons, en ? "Restore Purchases" : "استعادة المشتريات", "#00FFFF", null);
+        TextView restoreText = addCardButton(activity, purchaseRow,
+                en ? "Restore\nPurchases" : "استعادة\nالمشتريات", "#00FFFF", false);
         restoreText.setOnClickListener(v -> {
             restoreText.setEnabled(false);
             SubscriptionManager.getInstance().restorePurchases(new SubscriptionManager.RestoreResultListener() {
@@ -143,13 +150,13 @@ public final class SubscriptionDialogHelper {
         SubscriptionManager.getInstance().fetchCurrentOffering((offering, pkg) -> {
             if (!dialog.isShowing() || activity.isFinishing()) return;
             if (pkg == null) {
-                subscribeText.setText(en ? "Plan activating — try later" : "الباقة قيد التفعيل — حاول لاحقاً");
+                subscribeText.setText(en ? "Plan activating\nTry again later" : "الباقة قيد التفعيل\nحاول لاحقاً");
                 selected[0] = null;
                 return;
             }
             selected[0] = pkg;
             String price = pkg.getProduct().getPrice().getFormatted();
-            subscribeText.setText(en ? "Subscribe Now — " + price + " / month" : "اشترك الآن — " + price + " / شهرياً");
+            subscribeText.setText(en ? "Subscribe Now\n" + price + " / month" : "اشترك الآن\n" + price + " / شهرياً");
         });
     }
 
@@ -332,6 +339,37 @@ public final class SubscriptionDialogHelper {
             if (listener != null) listener.onClick(v);
             else text.performClick();
         });
+        return text;
+    }
+
+    private static TextView addCardButton(Activity activity, LinearLayout row, String label,
+                                          String color, boolean purchaseButton) {
+        View card = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, row, false);
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dp(activity, 76), 1f);
+        int gap = dp(activity, 3);
+        cardParams.leftMargin = gap;
+        cardParams.rightMargin = gap;
+        card.setLayoutParams(cardParams);
+        card.setPadding(card.getPaddingLeft(), card.getPaddingTop(), card.getPaddingRight(), dp(activity, 4));
+
+        View capsule = card.findViewById(R.id.blurButtonContainer);
+        if (capsule != null) {
+            FrameLayout.LayoutParams capsuleParams = (FrameLayout.LayoutParams) capsule.getLayoutParams();
+            capsuleParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            capsuleParams.height = dp(activity, 68);
+            capsuleParams.gravity = Gravity.CENTER;
+            capsule.setLayoutParams(capsuleParams);
+        }
+        TextView text = card.findViewById(R.id.tvButtonText);
+        text.setText(label);
+        text.setTextColor(Color.parseColor(color));
+        text.setTextSize(purchaseButton ? 11.5f : 12f);
+        text.setSingleLine(false);
+        text.setMaxLines(2);
+        text.setGravity(Gravity.CENTER);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.setOnClickListener(v -> text.performClick());
+        row.addView(card, cardParams);
         return text;
     }
 

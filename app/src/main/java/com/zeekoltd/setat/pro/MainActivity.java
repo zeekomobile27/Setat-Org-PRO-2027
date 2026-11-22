@@ -95,6 +95,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean promoDialogShowing;
     private volatile boolean subscriptionStatusChecked;
     private Runnable promoTimerRunnable;
+    private Dialog welcomeCelebrationDialog;
+    private Dialog notificationWarningDialog;
     private static int adSkipCounter = 0;
 
     public FirebaseAuth mAuth; 
@@ -340,6 +342,10 @@ public class MainActivity extends AppCompatActivity {
         if (prefs.getBoolean("welcome_update_2027_shown", false) || isFinishing()) return;
 
         final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        welcomeCelebrationDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (welcomeCelebrationDialog == dialog) welcomeCelebrationDialog = null;
+        });
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         
         Window window = dialog.getWindow();
@@ -721,6 +727,10 @@ public class MainActivity extends AppCompatActivity {
         if (isWarningShown || isFinishing()) return;
 
         final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        notificationWarningDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (notificationWarningDialog == dialog) notificationWarningDialog = null;
+        });
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         
         Window window = dialog.getWindow();
@@ -1479,18 +1489,33 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void scheduleAdFreePromoTimer() {
+        scheduleAdFreePromoRetry(35_000L);
+    }
+
+    private void scheduleAdFreePromoRetry(long delayMs) {
         if (promoTimerRunnable != null) subscriptionUiHandler.removeCallbacks(promoTimerRunnable);
         promoTimerRunnable = this::maybeShowAdFreePromo;
-        subscriptionUiHandler.postDelayed(promoTimerRunnable, 35_000L);
+        subscriptionUiHandler.postDelayed(promoTimerRunnable, delayMs);
     }
 
     private void maybeShowAdFreePromo() {
-        if (promoDialogShowing || isFinishing() || isDestroyed() || !AdFreePromoManager.isEligible(this)) return;
-        if (currentSmartDialog != null && currentSmartDialog.isShowing()) return;
-        if (!getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("welcome_update_2027_shown", false)) return;
-        if (playStoreExperience != null && playStoreExperience.isUpdateFlowActive()) return;
-        // Avoid stacking over an unrelated platform or app dialog.
-        if (!hasWindowFocus()) return;
+        if (promoDialogShowing || isFinishing() || isDestroyed()
+                || !AdFreePromoManager.canAttemptThisSession(this)) return;
+        if (!SubscriptionManager.getInstance().isStatusResolved()) {
+            scheduleAdFreePromoRetry(10_000L);
+            return;
+        }
+        if (!AdFreePromoManager.isEligible(this)) return;
+        boolean appDialogShowing = (currentSmartDialog != null && currentSmartDialog.isShowing())
+                || (welcomeCelebrationDialog != null && welcomeCelebrationDialog.isShowing())
+                || (notificationWarningDialog != null && notificationWarningDialog.isShowing())
+                || (googleSignInLoadingDialog != null && googleSignInLoadingDialog.isShowing())
+                || (pianoLoadingDialog != null && pianoLoadingDialog.isShowing());
+        if (appDialogShowing || (playStoreExperience != null && playStoreExperience.isUpdateFlowActive())
+                || !hasWindowFocus()) {
+            scheduleAdFreePromoRetry(15_000L);
+            return;
+        }
         promoDialogShowing = true;
         AdFreePromoManager.markShown(this);
         SubscriptionDialogHelper.show(this, currentLang);
