@@ -107,7 +107,7 @@ public class MyFcmService extends FirebaseMessagingService {
             FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
             
             // ⚠️ ملاحظة هامة: يجب تغيير كود الأدمن هذا لاحقاً عندما تنشئ حساب الأدمن في الفايربيس الجديد
-            boolean isAdmin = (user != null && "sHIadaIos5cPW5rQoidBGZsqDHO2".equals(user.getUid()));
+            boolean isAdmin = (user != null && MainActivity.DEV_UID.equals(user.getUid()));
             intent.putExtra("is_admin", isAdmin);
         } else {
             intent = new Intent(this, MainActivity.class);
@@ -197,7 +197,7 @@ public class MyFcmService extends FirebaseMessagingService {
             FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
             
             // ⚠️ ملاحظة هامة للأدمن
-            boolean isAdmin = (user != null && "sHIadaIos5cPW5rQoidBGZsqDHO2".equals(user.getUid()));
+            boolean isAdmin = (user != null && MainActivity.DEV_UID.equals(user.getUid()));
             intent.putExtra("is_admin", isAdmin);
             activity.startActivity(intent);
         });
