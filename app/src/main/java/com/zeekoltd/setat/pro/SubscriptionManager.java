@@ -19,9 +19,9 @@ import com.revenuecat.purchases.interfaces.PurchaseCallback;
 import com.revenuecat.purchases.interfaces.ReceiveCustomerInfoCallback;
 import com.revenuecat.purchases.interfaces.ReceiveOfferingsCallback;
 import com.revenuecat.purchases.interfaces.UpdatedCustomerInfoListener;
-import com.revenuecat.purchases.models.EntitlementInfo;
-import com.revenuecat.purchases.models.EntitlementVerificationMode;
-import com.revenuecat.purchases.models.VerificationResult;
+import com.revenuecat.purchases.EntitlementInfo;
+import com.revenuecat.purchases.EntitlementVerificationMode;
+import com.revenuecat.purchases.VerificationResult;
 import com.revenuecat.purchases.models.StoreTransaction;
 
 import java.util.concurrent.CopyOnWriteArraySet;
