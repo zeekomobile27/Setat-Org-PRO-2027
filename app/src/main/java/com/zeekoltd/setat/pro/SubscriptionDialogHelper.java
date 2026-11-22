@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.ScrollView;
 import android.widget.ImageView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -20,6 +21,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.constraintlayout.widget.ConstraintLayout;
 
 import com.revenuecat.purchases.Package;
 import com.revenuecat.purchases.PurchasesError;
@@ -36,28 +38,24 @@ public final class SubscriptionDialogHelper {
         }
         final boolean en = "en".equals(lang);
         View root = LayoutInflater.from(activity).inflate(R.layout.dialog_base_glass, null, false);
+        LinearLayout content = makeScrollableContent(activity, root);
         Dialog dialog = createDialog(activity, root, lang);
         MovingBorderView border = root.findViewById(R.id.centerMovingBorder);
         if (border != null) { border.setCornerRadius(14f); border.setGlowColor("#FFD700"); border.setContinuousMode(true); }
 
-        LinearLayout content = root.findViewById(R.id.mainContentWrapper);
         TextView title = root.findViewById(R.id.tvDialogTitle);
         TextView description = root.findViewById(R.id.tvDialogDescription);
         title.setVisibility(View.VISIBLE);
-        title.setText(en ? "Upgrade to VIP Experience 👑" : "ارتقِ بتجربتك إلى VIP 👑");
+        title.setText(en ? "Upgrade to VIP 👑" : "ارتقِ بتجربتك إلى VIP 👑");
         title.setTextColor(Color.parseColor("#FFD700"));
-        description.setVisibility(View.VISIBLE);
-        description.setText(en
-                ? "Enjoy a pure, uninterrupted musical experience!\n\n✨ Browse & download all sets completely ad-free\n⚡ Faster performance with zero ad loading\n🎹 Full focus and comfort while exploring & playing\n🛡️ Cancel anytime in Google Play"
-                : "استمتع بعزف وتصفح احترافي بدون أي مقاطعة!\n\n✨ تصفح وتحميل جميع السيتات بدون إعلانات نهائياً\n⚡ سرعة أعلى وأداء أخف للتطبيق بدون تحميل الإعلانات\n🎹 تركيز كامل وراحة تامة أثناء الاستكشاف والعزف\n🛡️ ألغِ الاشتراك في أي وقت من Google Play");
-        description.setTextSize(14);
-        description.setGravity(Gravity.CENTER);
+        title.setTextSize(17f);
+        setMarketingBullets(activity, content, description, en);
         ImageView icon = new ImageView(activity);
         icon.setImageResource(R.drawable.ic_remove_ads);
         icon.setColorFilter(Color.parseColor("#FFD700"));
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(activity, 46), dp(activity, 46));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34));
         iconParams.gravity = Gravity.CENTER;
-        iconParams.bottomMargin = dp(activity, 10);
+        iconParams.bottomMargin = dp(activity, 6);
         content.addView(icon, 0, iconParams);
         LinearLayout buttons = root.findViewById(R.id.dialogDynamicContainer);
         buttons.setVisibility(View.VISIBLE);
@@ -132,10 +130,10 @@ public final class SubscriptionDialogHelper {
         TextView later = addButton(activity, buttons, en ? "Maybe Later" : "لاحقاً", "#A0A0A0", null);
         later.setOnClickListener(v -> { AdFreePromoManager.markLater(activity); dialog.dismiss(); });
         TextView compliance = new TextView(activity);
-        compliance.setText(en ? "Auto-renewable monthly subscription via Google Play. Cancel anytime in Play Store settings."
-                : "اشتراك شهري يتجدد تلقائياً عبر Google Play. يمكنك الإلغاء في أي وقت من إعدادات متجر Play.");
+        compliance.setText(en ? "Auto-renewable monthly plan via Google Play."
+                : "اشتراك شهري يتجدد تلقائياً عبر Google Play.");
         compliance.setTextColor(Color.parseColor("#B3FFFFFF"));
-        compliance.setTextSize(11);
+        compliance.setTextSize(10);
         compliance.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams complianceParams = new LinearLayout.LayoutParams(-1, -2);
         complianceParams.topMargin = dp(activity, 4);
@@ -159,16 +157,17 @@ public final class SubscriptionDialogHelper {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         boolean en = "en".equals(lang);
         View root = LayoutInflater.from(activity).inflate(R.layout.dialog_base_glass, null, false);
+        makeScrollableContent(activity, root);
         Dialog dialog = createDialog(activity, root, lang);
         MovingBorderView border = root.findViewById(R.id.centerMovingBorder);
         if (border != null) { border.setCornerRadius(14f); border.setGlowColor("#FFD700"); border.setContinuousMode(true); }
-        LinearLayout content = root.findViewById(R.id.mainContentWrapper);
+        LinearLayout content = findScrollableContent(root);
         ImageView icon = new ImageView(activity);
         icon.setImageResource(R.drawable.ic_remove_ads);
         icon.setColorFilter(Color.parseColor("#FFD700"));
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(activity, 46), dp(activity, 46));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34));
         iconParams.gravity = Gravity.CENTER;
-        iconParams.bottomMargin = dp(activity, 10);
+        iconParams.bottomMargin = dp(activity, 6);
         content.addView(icon, 0, iconParams);
         TextView title = root.findViewById(R.id.tvDialogTitle);
         title.setVisibility(View.VISIBLE); title.setText(en ? "VIP Active 👑" : "عضوية VIP مفعّلة 👑"); title.setTextColor(Color.parseColor("#FFD700"));
@@ -189,6 +188,7 @@ public final class SubscriptionDialogHelper {
     private static void showPurchaseSuccess(Activity activity, boolean en) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         View root = LayoutInflater.from(activity).inflate(R.layout.dialog_base_glass, null, false);
+        makeScrollableContent(activity, root);
         Dialog dialog = createDialog(activity, root, en ? "en" : "ar");
         MovingBorderView border = root.findViewById(R.id.centerMovingBorder);
         if (border != null) { border.setCornerRadius(14f); border.setGlowColor("#FFD700"); border.setContinuousMode(true); }
@@ -221,8 +221,110 @@ public final class SubscriptionDialogHelper {
         return dialog;
     }
 
+    /** Wraps only this helper's dialog content, leaving the shared base layout untouched for other dialogs. */
+    private static LinearLayout makeScrollableContent(Activity activity, View root) {
+        ConstraintLayout container = (ConstraintLayout) root;
+        LinearLayout content = root.findViewById(R.id.mainContentWrapper);
+        if (content == null) return null;
+
+        ConstraintLayout.LayoutParams oldParams = (ConstraintLayout.LayoutParams) content.getLayoutParams();
+        ConstraintLayout.LayoutParams scrollParams = new ConstraintLayout.LayoutParams(oldParams);
+        android.util.DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+        boolean landscape = metrics.widthPixels > metrics.heightPixels;
+        int horizontalMargin = dp(activity, landscape ? 40 : 32);
+        int verticalMargin = dp(activity, landscape ? 20 : 32);
+        int availableWidth = Math.max(dp(activity, 240), metrics.widthPixels - horizontalMargin);
+        int maxWidth = dp(activity, landscape ? 520 : 420);
+        int cardWidth = Math.min(availableWidth, maxWidth);
+        int maxHeight = Math.max(dp(activity, 180), metrics.heightPixels - (2 * verticalMargin));
+
+        int contentIndex = container.indexOfChild(content);
+        container.removeView(content);
+        MaxHeightScrollView scrollView = new MaxHeightScrollView(activity);
+        scrollView.setId(R.id.mainContentWrapper); // Preserve constraints used by the glass card and border.
+        scrollView.setFillViewport(false);
+        scrollView.setVerticalScrollBarEnabled(false);
+        scrollView.setHorizontalScrollBarEnabled(false);
+        scrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scrollView.setClipToPadding(false);
+        scrollView.setMaxHeightPx(maxHeight);
+        content.setId(View.generateViewId());
+        content.setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8));
+        setBottomMargin(titleOf(root), dp(activity, 6));
+        setBottomMargin(descriptionOf(root), dp(activity, 8));
+
+        scrollParams.width = cardWidth;
+        scrollParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        scrollParams.topMargin = verticalMargin;
+        scrollParams.bottomMargin = verticalMargin;
+        scrollView.setLayoutParams(scrollParams);
+        scrollView.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        container.addView(scrollView, contentIndex);
+
+        setCardWidth(root.findViewById(R.id.blurCenterWindow), cardWidth);
+        setCardWidth(root.findViewById(R.id.centerMovingBorder), cardWidth);
+        return content;
+    }
+
+    private static LinearLayout findScrollableContent(View root) {
+        View wrapper = root.findViewById(R.id.mainContentWrapper);
+        if (wrapper instanceof ScrollView && ((ScrollView) wrapper).getChildAt(0) instanceof LinearLayout) {
+            return (LinearLayout) ((ScrollView) wrapper).getChildAt(0);
+        }
+        return null;
+    }
+
+    private static void setMarketingBullets(Activity activity, LinearLayout content,
+                                            TextView description, boolean en) {
+        description.setVisibility(View.GONE);
+        LinearLayout bullets = new LinearLayout(activity);
+        bullets.setOrientation(LinearLayout.VERTICAL);
+        bullets.setGravity(Gravity.CENTER_HORIZONTAL);
+        String[] lines = en
+                ? new String[]{"✨ Browse & download 100% ad-free", "⚡ Faster speed & pure playing focus", "🛡️ Cancel anytime via Google Play"}
+                : new String[]{"✨ تصفح وتحميل بدون أي إعلانات", "⚡ أداء أسرع وتركيز كامل أثناء العزف", "🛡️ إلغاء الاشتراك بأي وقت من Google Play"};
+        for (int i = 0; i < lines.length; i++) {
+            TextView line = new TextView(activity);
+            line.setText(lines[i]);
+            line.setTextColor(Color.WHITE);
+            line.setTextSize(12.5f);
+            line.setGravity(Gravity.CENTER);
+            line.setSingleLine(true);
+            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            line.setLineSpacing(2f * activity.getResources().getDisplayMetrics().density, 1.05f);
+            LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < lines.length - 1) lineParams.bottomMargin = dp(activity, 2);
+            bullets.addView(line, lineParams);
+        }
+        int descriptionIndex = content.indexOfChild(description);
+        LinearLayout.LayoutParams bulletsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bulletsParams.bottomMargin = dp(activity, 8);
+        content.addView(bullets, Math.max(0, descriptionIndex), bulletsParams);
+    }
+
+    private static TextView titleOf(View root) { return root.findViewById(R.id.tvDialogTitle); }
+    private static TextView descriptionOf(View root) { return root.findViewById(R.id.tvDialogDescription); }
+
+    private static void setBottomMargin(View view, int marginPx) {
+        if (view == null || !(view.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) view.getLayoutParams();
+        params.bottomMargin = marginPx;
+        view.setLayoutParams(params);
+    }
+
+    private static void setCardWidth(View view, int widthPx) {
+        if (view == null || !(view.getLayoutParams() instanceof ConstraintLayout.LayoutParams)) return;
+        ConstraintLayout.LayoutParams params = (ConstraintLayout.LayoutParams) view.getLayoutParams();
+        params.width = widthPx;
+        view.setLayoutParams(params);
+    }
+
     private static TextView addButton(Activity activity, LinearLayout container, String label, String color, View.OnClickListener listener) {
         View button = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, container, false);
+        button.setPadding(button.getPaddingLeft(), button.getPaddingTop(), button.getPaddingRight(), dp(activity, 6));
         TextView text = button.findViewById(R.id.tvButtonText);
         text.setText(label); text.setTextColor(Color.parseColor(color));
         container.addView(button);
@@ -234,4 +336,21 @@ public final class SubscriptionDialogHelper {
     }
 
     private static int dp(Activity activity, int value) { return (int) (value * activity.getResources().getDisplayMetrics().density + 0.5f); }
+
+    private static final class MaxHeightScrollView extends ScrollView {
+        private int maxHeightPx;
+
+        MaxHeightScrollView(Activity activity) { super(activity); }
+
+        void setMaxHeightPx(int maxHeightPx) { this.maxHeightPx = maxHeightPx; }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            if (maxHeightPx > 0) {
+                int parentHeight = MeasureSpec.getSize(heightMeasureSpec);
+                int cappedHeight = Math.min(maxHeightPx, parentHeight > 0 ? parentHeight : maxHeightPx);
+                heightMeasureSpec = MeasureSpec.makeMeasureSpec(cappedHeight, MeasureSpec.AT_MOST);
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+    }
 }

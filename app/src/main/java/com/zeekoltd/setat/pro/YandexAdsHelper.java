@@ -107,6 +107,7 @@ public class YandexAdsHelper {
     private boolean isShowingRewardedAd;
     private long rewardedRequestGeneration;
     private boolean rewardedActionDispatched;
+    private boolean rewardEarnedForCurrentAd;
     private String pendingUrlAfterAd = "";
     private boolean isShowingAdDialog;
     private Dialog currentAdDialog;
@@ -393,6 +394,7 @@ public class YandexAdsHelper {
         cancelRewardedWaitTimeout();
         // Lock before calling the SDK so a fast second tap cannot call show() twice.
         isShowingRewardedAd = true;
+        rewardEarnedForCurrentAd = false;
         rewardedActionDispatched = false;
         ad.setAdEventListener(new RewardedAdEventListener() {
             @Override public void onAdShown() {
@@ -424,8 +426,8 @@ public class YandexAdsHelper {
             @Override public void onAdClicked() { }
             @Override public void onAdImpression(@Nullable ImpressionData data) { }
             @Override public void onRewarded(@NonNull Reward reward) {
-                // Open the requested download action as soon as Yandex confirms the reward.
-                handler.post(() -> dispatchRewardedActionOnce());
+                // Keep the download action pending until the fullscreen ad has fully closed.
+                handler.post(() -> rewardEarnedForCurrentAd = true);
             }
         });
 
@@ -443,12 +445,26 @@ public class YandexAdsHelper {
     }
 
     private void finishRewardedAd(RewardedAd ad) {
+        final boolean earned = rewardEarnedForCurrentAd;
+        rewardEarnedForCurrentAd = false;
         clearRewarded(ad);
         isShowingRewardedAd = false;
         dismissAdLoadingDialog();
         dismissCurrentAdPrompt();
-
-        // Do not preload another rewarded ad after the user finishes watching.
+        if (earned) {
+            handler.postDelayed(() -> {
+                if (isActivityValid()) {
+                    dispatchRewardedActionOnce();
+                } else {
+                    pendingRewardListener = null;
+                    pendingUrlAfterAd = "";
+                }
+            }, 150L);
+        } else {
+            // A dismissed ad without a reward must never unlock the requested download.
+            pendingRewardListener = null;
+            pendingUrlAfterAd = "";
+        }
     }
 
     private void dispatchRewardedActionOnce() {
@@ -471,6 +487,8 @@ public class YandexAdsHelper {
         if (mRewardedAd == ad) mRewardedAd = null;
         isRewardLoaded = false;
         isRewardedLoading = false;
+        rewardEarnedForCurrentAd = false;
+        rewardedActionDispatched = false;
     }
 
     public boolean isRewardedReady() { return !SubscriptionManager.getInstance().isProActive() && isRewardLoaded && mRewardedAd != null; }
@@ -497,6 +515,8 @@ public class YandexAdsHelper {
         pendingRewardListener = null;
         waitingForRewardedAd = false;
         isShowingRewardedAd = false;
+        rewardEarnedForCurrentAd = false;
+        rewardedActionDispatched = false;
         dismissAdLoadingDialog();
         isDialogLoading = false;
         isDialogTimedOut = false;
@@ -1055,6 +1075,8 @@ public class YandexAdsHelper {
         }
         dismissCurrentAdPrompt();
         waitingForRewardedAd = false;
+        rewardEarnedForCurrentAd = false;
+        rewardedActionDispatched = false;
         dismissAdLoadingDialog();
         if (adErrorDialog != null) safeDismissDialog(adErrorDialog);
         adErrorDialog = null;
