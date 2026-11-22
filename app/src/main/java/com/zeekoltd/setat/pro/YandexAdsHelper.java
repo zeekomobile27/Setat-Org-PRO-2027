@@ -10,9 +10,11 @@ import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -117,6 +119,10 @@ public class YandexAdsHelper {
     private boolean isDialogLoading;
     private boolean isDialogTimedOut;
     private Dialog adLoadingDialog;
+    private long lastRewardedFailAtMs = 0L;
+    private long loadingDialogShownAtMs = 0L;
+    private Runnable watchCooldownRunnable;
+    private Runnable delayedErrorDialogRunnable;
     private Runnable rewardedLoadTimeoutRunnable;
     private Application.ActivityLifecycleCallbacks rewardedTransitionLifecycleCallbacks;
 
@@ -281,6 +287,7 @@ public class YandexAdsHelper {
         if (rewardedAdLoader == null) {
             rewardedAdLoader = new RewardedAdLoader(activity.getApplicationContext());
         }
+        cancelDelayedErrorDialog();
         isRewardedLoading = true;
         final long requestGeneration = ++rewardedRequestGeneration;
         try {
@@ -304,20 +311,20 @@ public class YandexAdsHelper {
             @Override public void onAdFailedToLoad(@NonNull AdRequestError error) {
                 handler.post(() -> {
                     if (requestGeneration != rewardedRequestGeneration || !isRewardedLoading) return;
+                    lastRewardedFailAtMs = System.currentTimeMillis();
                     isRewardedLoading = false;
                     isRewardLoaded = false;
                     mRewardedAd = null;
                     android.util.Log.e("YandexAds", "Rewarded failed to load: " + error.getDescription());
                     if (waitingForRewardedAd) {
-                        waitingForRewardedAd = false;
-                        dismissAdLoadingDialog();
-                        showAdLoadErrorDialog(false);
+                        scheduleRewardedLoadError(requestGeneration);
                     }
                 });
             }
             });
         } catch (RuntimeException error) {
             if (requestGeneration == rewardedRequestGeneration) {
+                lastRewardedFailAtMs = System.currentTimeMillis();
                 isRewardedLoading = false;
                 isRewardLoaded = false;
                 android.util.Log.e("YandexAds", "Rewarded request could not start", error);
@@ -399,6 +406,7 @@ public class YandexAdsHelper {
 
             @Override public void onAdFailedToShow(@NonNull AdError error) {
                 handler.post(() -> {
+                    lastRewardedFailAtMs = System.currentTimeMillis();
                     android.util.Log.e("YandexAds", "Rewarded failed to show: " + error.getDescription());
                     clearRewarded(ad);
                     isShowingRewardedAd = false;
@@ -424,6 +432,7 @@ public class YandexAdsHelper {
         try {
             ad.show(activity);
         } catch (RuntimeException error) {
+            lastRewardedFailAtMs = System.currentTimeMillis();
             android.util.Log.e("YandexAds", "Rewarded show threw an exception", error);
             clearRewarded(ad);
             isShowingRewardedAd = false;
@@ -475,13 +484,19 @@ public class YandexAdsHelper {
     }
 
     public void destroyRewarded() {
+        cancelWatchCooldown();
+        cancelDelayedErrorDialog();
+        cancelRewardedWaitTimeout();
+        boolean wasLoading = isRewardedLoading;
+        rewardedRequestGeneration++;
+        isRewardedLoading = false;
+        if (wasLoading) cancelRewardedLoaderIfSupported();
         if (mRewardedAd != null) mRewardedAd.setAdEventListener(null);
-        mRewardedAd = null; isRewardLoaded = false; isRewardedLoading = false;
+        mRewardedAd = null; isRewardLoaded = false;
         rewardedAdLoader = null;
         pendingRewardListener = null;
         waitingForRewardedAd = false;
         isShowingRewardedAd = false;
-        rewardedRequestGeneration++;
         dismissAdLoadingDialog();
         isDialogLoading = false;
         isDialogTimedOut = false;
@@ -603,7 +618,7 @@ public class YandexAdsHelper {
     }
 
     // ============================================================
-    // 4. نافذة طلب الإعلان (تصميم زجاجي بدون انتظار/كوول داون)
+    // 4. نافذة طلب الإعلان
     // ============================================================
 
     public void showAdDialog(final String url, final OnRewardEarnedListener rewardListener) {
@@ -629,10 +644,13 @@ public class YandexAdsHelper {
 
         LinearLayout dynamicContainer = adDialog.findViewById(R.id.dialogDynamicContainer);
 
-        // زر المشاهدة (فعال فوراً)
+        // زر المشاهدة، مع احترام مهلة التبريد بعد فشل الإعلان.
         View watchBtnView = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, dynamicContainer, false);
         final TextView tvWatch = watchBtnView.findViewById(R.id.tvButtonText);
         tvWatch.setText(tr("مـشـاهـدة", "Watch Ad"));
+        watchBtnView.setEnabled(true);
+        watchBtnView.setClickable(true);
+        watchBtnView.setAlpha(1.0f);
         dynamicContainer.addView(watchBtnView);
 
         // زر الإلغاء
@@ -641,26 +659,14 @@ public class YandexAdsHelper {
         tvCancel.setText(tr("إلـغـاء", "Cancel"));
         dynamicContainer.addView(cancelBtnView);
 
-        View.OnTouchListener buttonTouchListener = new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                switch (event.getAction()) {
-                    case MotionEvent.ACTION_DOWN:
-                        v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(100).start();
-                        break;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
-                        break;
-                }
-                return false;
-            }
-        };
+        View.OnTouchListener buttonTouchListener = createButtonTouchListener();
 
         watchBtnView.setOnTouchListener(buttonTouchListener);
         cancelBtnView.setOnTouchListener(buttonTouchListener);
 
         cancelBtnView.setOnClickListener(v -> {
+            cancelWatchCooldown();
+            cancelDelayedErrorDialog();
             isShowingAdDialog = false;
             pendingUrlAfterAd = "";
             pendingRewardListener = null;
@@ -668,9 +674,90 @@ public class YandexAdsHelper {
             safeDismissDialog(adDialog);
         });
 
-        watchBtnView.setOnClickListener(v -> showRewardedAd(rewardListener));
+        watchBtnView.setOnClickListener(v -> {
+            if (getWatchCooldownRemainingMs() > 0L) {
+                startWatchCooldown(adDialog, watchBtnView, tvWatch);
+                return;
+            }
+            cancelWatchCooldown();
+            tvWatch.setText(tr("مـشـاهـدة", "Watch Ad"));
+            watchBtnView.setEnabled(true);
+            watchBtnView.setClickable(true);
+            watchBtnView.setAlpha(1.0f);
+            showRewardedAd(rewardListener);
+        });
+
+        adDialog.setOnDismissListener(dialog -> cancelWatchCooldown());
 
         safeShowDialog(adDialog);
+        if (getWatchCooldownRemainingMs() > 0L) {
+            startWatchCooldown(adDialog, watchBtnView, tvWatch);
+        }
+    }
+
+    private View.OnTouchListener createButtonTouchListener() {
+        return (v, event) -> {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(100).start();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
+                    break;
+            }
+            return false;
+        };
+    }
+
+    private long getWatchCooldownRemainingMs() {
+        if (lastRewardedFailAtMs <= 0L) return 0L;
+        return Math.max(0L, 5_000L - (System.currentTimeMillis() - lastRewardedFailAtMs));
+    }
+
+    private void startWatchCooldown(Dialog adDialog, View watchBtnView, TextView tvWatch) {
+        cancelWatchCooldown();
+        long remainingMs = getWatchCooldownRemainingMs();
+        if (remainingMs <= 0L) {
+            tvWatch.setText(tr("مـشـاهـدة", "Watch Ad"));
+            watchBtnView.setEnabled(true);
+            watchBtnView.setClickable(true);
+            watchBtnView.setAlpha(1.0f);
+            return;
+        }
+        watchBtnView.setEnabled(false);
+        watchBtnView.setClickable(false);
+        watchBtnView.setAlpha(0.55f);
+        watchCooldownRunnable = new Runnable() {
+            @Override public void run() {
+                if (adDialog == null || !adDialog.isShowing()) {
+                    watchCooldownRunnable = null;
+                    return;
+                }
+                long leftMs = getWatchCooldownRemainingMs();
+                if (leftMs <= 0L) {
+                    tvWatch.setText(tr("مـشـاهـدة", "Watch Ad"));
+                    watchBtnView.setEnabled(true);
+                    watchBtnView.setClickable(true);
+                    watchBtnView.setAlpha(1.0f);
+                    watchCooldownRunnable = null;
+                    return;
+                }
+                long secondsLeft = (leftMs + 999L) / 1_000L;
+                tvWatch.setText("en".equals(currentLang)
+                        ? "Watch Ad (" + secondsLeft + "s)"
+                        : "انتظر " + secondsLeft + " ثوانٍ...");
+                handler.postDelayed(this, Math.min(1_000L, leftMs));
+            }
+        };
+        watchCooldownRunnable.run();
+    }
+
+    private void cancelWatchCooldown() {
+        if (watchCooldownRunnable != null) {
+            handler.removeCallbacks(watchCooldownRunnable);
+            watchCooldownRunnable = null;
+        }
     }
 
     // ============================================================
@@ -708,7 +795,51 @@ public class YandexAdsHelper {
         safeShowDialog(adLoadingDialog);
         isDialogTimedOut = false;
         isDialogLoading = adLoadingDialog.isShowing();
+        if (isDialogLoading) loadingDialogShownAtMs = System.currentTimeMillis();
         return isDialogLoading;
+    }
+
+    private void scheduleRewardedLoadError(long requestGeneration) {
+        long elapsed = Math.max(0L, System.currentTimeMillis() - loadingDialogShownAtMs);
+        long delayMs = elapsed < 1_200L ? 1_200L - elapsed : 0L;
+        cancelDelayedErrorDialog();
+        Runnable showError = () -> {
+            delayedErrorDialogRunnable = null;
+            if (!waitingForRewardedAd
+                    || requestGeneration != rewardedRequestGeneration
+                    || !isActivityValid()
+                    || SubscriptionManager.getInstance().isProActive()) return;
+            waitingForRewardedAd = false;
+            dismissAdLoadingDialog();
+            showAdLoadErrorDialog(false);
+        };
+        if (delayMs > 0L) {
+            delayedErrorDialogRunnable = showError;
+            handler.postDelayed(showError, delayMs);
+        } else {
+            showError.run();
+        }
+    }
+
+    private void cancelDelayedErrorDialog() {
+        if (delayedErrorDialogRunnable != null) {
+            handler.removeCallbacks(delayedErrorDialogRunnable);
+            delayedErrorDialogRunnable = null;
+        }
+    }
+
+    /** Best-effort support for SDK builds exposing cancellation on the loader. */
+    private void cancelRewardedLoaderIfSupported() {
+        RewardedAdLoader loader = rewardedAdLoader;
+        if (loader == null) return;
+        try {
+            java.lang.reflect.Method cancelMethod = loader.getClass().getMethod("cancelLoading");
+            cancelMethod.invoke(loader);
+        } catch (NoSuchMethodException ignored) {
+            // The callback-based native loader in some Yandex SDK versions has no cancel API.
+        } catch (Exception error) {
+            android.util.Log.w("YandexAds", "Could not cancel rewarded loading", error);
+        }
     }
 
     private void scheduleRewardedWaitTimeout() {
@@ -716,6 +847,7 @@ public class YandexAdsHelper {
         cancelRewardedWaitTimeout();
         rewardedLoadTimeoutRunnable = () -> {
             if (!waitingForRewardedAd || !isDialogLoading) return;
+            lastRewardedFailAtMs = System.currentTimeMillis();
             isDialogTimedOut = true;
             waitingForRewardedAd = false;
             // The callback API has no cancellation handle. Invalidate this request so any
@@ -724,6 +856,7 @@ public class YandexAdsHelper {
             isRewardedLoading = false;
             isRewardLoaded = false;
             mRewardedAd = null;
+            cancelRewardedLoaderIfSupported();
             dismissAdLoadingDialog();
             showAdLoadErrorDialog(true);
         };
@@ -764,32 +897,73 @@ public class YandexAdsHelper {
                 : "No ad is available right now. Please try again.";
         final Dialog errorDialog = createBaseGlassDialog(activity, null, tr(messageAr, messageEn));
         adErrorDialog = errorDialog;
-        errorDialog.setCancelable(true);
+        errorDialog.setCancelable(false);
+        errorDialog.setCanceledOnTouchOutside(false);
 
         LinearLayout dynamicContainer = errorDialog.findViewById(R.id.dialogDynamicContainer);
+        if (dynamicContainer == null) {
+            cleanupAfterErrorDialog(errorDialog);
+            return;
+        }
 
         View okBtnView = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, dynamicContainer, false);
         TextView tvOk = okBtnView.findViewById(R.id.tvButtonText);
         tvOk.setText(tr("موافق", "OK"));
+        LinearLayout.LayoutParams okParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        okParams.bottomMargin = (int) (8 * density);
+        okBtnView.setLayoutParams(okParams);
+        okBtnView.setOnTouchListener(createButtonTouchListener());
         dynamicContainer.addView(okBtnView);
 
-        okBtnView.setOnClickListener(v -> {
-            safeDismissDialog(errorDialog);
-            if (adErrorDialog == errorDialog) adErrorDialog = null;
-            
-            if (currentAdDialog != null && currentAdDialog.isShowing()) {
-                safeDismissDialog(currentAdDialog);
-            }
-            
-            isShowingAdDialog = false;
-            currentAdDialog = null;
-            pendingUrlAfterAd = "";
-            pendingRewardListener = null;
-            waitingForRewardedAd = false;
-            isDialogTimedOut = false;
+        okBtnView.setOnClickListener(v -> cleanupAfterErrorDialog(errorDialog));
+
+        View vipBtnView = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, dynamicContainer, false);
+        TextView tvVip = vipBtnView.findViewById(R.id.tvButtonText);
+        tvVip.setText(tr("إزالة الإعلانات والتحميل فوراً 👑", "Remove Ads & Download Now 👑"));
+        tvVip.setTextColor(Color.parseColor("#FFD700"));
+        tvVip.setTextSize(13f);
+        tvVip.setSingleLine(true);
+        tvVip.setEllipsize(TextUtils.TruncateAt.END);
+        View vipButtonCapsule = vipBtnView.findViewById(R.id.blurButtonContainer);
+        if (vipButtonCapsule != null) {
+            ViewGroup.LayoutParams capsuleParams = vipButtonCapsule.getLayoutParams();
+            capsuleParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            vipButtonCapsule.setLayoutParams(capsuleParams);
+        }
+        vipBtnView.setOnTouchListener(createButtonTouchListener());
+        dynamicContainer.addView(vipBtnView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        vipBtnView.setOnClickListener(v -> {
+            cleanupAfterErrorDialog(errorDialog);
+            if (isActivityValid()) SubscriptionDialogHelper.show(activity, currentLang);
         });
 
         safeShowDialog(errorDialog);
+    }
+
+    private void cleanupAfterErrorDialog(Dialog errorDialog) {
+        if (errorDialog != null) safeDismissDialog(errorDialog);
+        if (currentAdDialog != null) safeDismissDialog(currentAdDialog);
+        dismissAdLoadingDialog();
+        cancelWatchCooldown();
+        cancelDelayedErrorDialog();
+        cancelRewardedWaitTimeout();
+        boolean wasLoading = isRewardedLoading;
+        rewardedRequestGeneration++;
+        isRewardedLoading = false;
+        if (wasLoading) cancelRewardedLoaderIfSupported();
+        isRewardLoaded = false;
+        mRewardedAd = null;
+        adErrorDialog = null;
+        currentAdDialog = null;
+        isShowingAdDialog = false;
+        isShowingRewardedAd = false;
+        waitingForRewardedAd = false;
+        pendingUrlAfterAd = "";
+        pendingRewardListener = null;
+        isDialogTimedOut = false;
+        isDialogLoading = false;
     }
 
     // Retained as no-op compatibility methods for existing Activity call sites.
@@ -811,6 +985,15 @@ public class YandexAdsHelper {
                 if (activity == getActivity()) {
                     handler.post(() -> {
                         if (activity != getActivity()) return;
+                        cancelWatchCooldown();
+                        cancelDelayedErrorDialog();
+                        cancelRewardedWaitTimeout();
+                        boolean wasLoading = isRewardedLoading;
+                        if (wasLoading) {
+                            rewardedRequestGeneration++;
+                            isRewardedLoading = false;
+                            cancelRewardedLoaderIfSupported();
+                        }
                         dismissAdLoadingDialog();
                         if (currentAdDialog != null) safeDismissDialog(currentAdDialog);
                         currentAdDialog = null;
@@ -819,6 +1002,7 @@ public class YandexAdsHelper {
                         isShowingAdDialog = false;
                         isDialogLoading = false;
                         waitingForRewardedAd = false;
+                        isShowingRewardedAd = false;
                         pendingRewardListener = null;
                         pendingUrlAfterAd = "";
                         activityRef = new WeakReference<>(null);
@@ -861,13 +1045,19 @@ public class YandexAdsHelper {
     }
 
     public void dismissAdDialog() {
-        dismissCurrentAdPrompt();
-        waitingForRewardedAd = false;
-        if (isRewardedLoading) {
+        cancelWatchCooldown();
+        cancelDelayedErrorDialog();
+        boolean wasLoading = isRewardedLoading;
+        if (wasLoading) {
             rewardedRequestGeneration++;
             isRewardedLoading = false;
+            cancelRewardedLoaderIfSupported();
         }
+        dismissCurrentAdPrompt();
+        waitingForRewardedAd = false;
         dismissAdLoadingDialog();
+        if (adErrorDialog != null) safeDismissDialog(adErrorDialog);
+        adErrorDialog = null;
         pendingUrlAfterAd = "";
         pendingRewardListener = null;
         isDialogTimedOut = false;
