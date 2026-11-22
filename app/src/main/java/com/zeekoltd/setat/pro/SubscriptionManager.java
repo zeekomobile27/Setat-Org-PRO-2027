@@ -35,17 +35,19 @@ public final class SubscriptionManager {
     private static final SubscriptionManager INSTANCE = new SubscriptionManager();
 
     public interface StatusListener { void onStatusChanged(boolean active); }
+    @FunctionalInterface
     public interface OfferingListener {
         void onOfferingLoaded(@Nullable Offering offering, @Nullable Package monthlyPackage);
-        void onError(@NonNull PurchasesError error);
     }
     public interface PurchaseResultListener {
         void onSuccess(boolean active);
         void onError(@NonNull PurchasesError error, boolean userCancelled);
+        default void onUnavailable() { }
     }
     public interface RestoreResultListener {
         void onSuccess(boolean active);
         void onError(@NonNull PurchasesError error);
+        default void onUnavailable() { }
     }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -168,6 +170,24 @@ public final class SubscriptionManager {
                             monthly = candidate;
                             break;
                         }
+                        // Custom package IDs do not encode a billing period. Accept one only
+                        // when its actual store product confirms a one-month renewal period.
+                        if (candidate.getPackageType() == com.revenuecat.purchases.PackageType.CUSTOM
+                                && candidate.getProduct().getPeriod() != null
+                                && "P1M".equals(candidate.getProduct().getPeriod().getIso8601())) {
+                            monthly = candidate;
+                            break;
+                        }
+                    }
+                    // Some RevenueCat dashboards expose a single monthly product as a
+                    // custom package. In that case, use the sole available package only
+                    // after its store product confirms a one-month billing period.
+                    if (monthly == null && offering.getAvailablePackages().size() == 1) {
+                        Package onlyPackage = offering.getAvailablePackages().get(0);
+                        if (onlyPackage.getProduct().getPeriod() != null
+                                && "P1M".equals(onlyPackage.getProduct().getPeriod().getIso8601())) {
+                            monthly = onlyPackage;
+                        }
                     }
                 }
                 callback.onOfferingLoaded(offering, monthly);
@@ -179,7 +199,8 @@ public final class SubscriptionManager {
     public void purchaseMonthlyPackage(@NonNull Activity activity, @NonNull Package pkg,
                                        @NonNull PurchaseResultListener callback) {
         ensureInitialized();
-        if (!initialized || activity.isFinishing() || activity.isDestroyed()) return;
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        if (!initialized) { callback.onUnavailable(); return; }
         Purchases.getSharedInstance().purchasePackage(activity, pkg, new PurchaseCallback() {
             @Override public void onCompleted(@Nullable StoreTransaction transaction, @NonNull CustomerInfo customerInfo) {
                 acceptCustomerInfo(customerInfo);
@@ -193,7 +214,7 @@ public final class SubscriptionManager {
 
     public void restorePurchases(@NonNull RestoreResultListener callback) {
         ensureInitialized();
-        if (!initialized) return;
+        if (!initialized) { callback.onUnavailable(); return; }
         Purchases.getSharedInstance().restorePurchases(new ReceiveCustomerInfoCallback() {
             @Override public void onReceived(@NonNull CustomerInfo customerInfo) {
                 acceptCustomerInfo(customerInfo);

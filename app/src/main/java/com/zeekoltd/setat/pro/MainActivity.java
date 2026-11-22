@@ -1350,11 +1350,11 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = new Intent(this, targetActivity);
         if (adSkipCounter == 0 && yandexAdsHelper != null && yandexAdsHelper.isInterstitialReady()) {
             yandexAdsHelper.showInterstitialAd(() -> {
-                adSkipCounter = 1; 
+                adSkipCounter = 1;
                 startActivity(intent);
                 overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
                 yandexAdsHelper.loadInterstitialAdSilent();
-            });
+            }, AdFreePromoManager::onFullscreenAdClosed);
         } else {
             adSkipCounter++;
             if (adSkipCounter > 2) adSkipCounter = 0; 
@@ -1410,12 +1410,15 @@ public class MainActivity extends AppCompatActivity {
         super.onResume(); 
         // Restore MainActivity as the host when returning from a category screen,
         // then preload the next interstitial without changing the existing frequency.
+        final boolean returningFromFullscreenAd = AdFreePromoManager.consumeFullscreenAdClosedTrigger();
         SubscriptionManager.getInstance().checkSubscriptionStatus(isPro -> {
             if (isFinishing() || isDestroyed()) return;
             subscriptionStatusChecked = true;
             if (!isPro && SubscriptionManager.getInstance().isStatusResolved()) initializeCommercialAds();
             else if (isPro) YandexAdsHelper.destroyInstance();
-            subscriptionUiHandler.postDelayed(() -> maybeShowAdFreePromo(false), 1500L);
+            if (returningFromFullscreenAd && SubscriptionManager.getInstance().isStatusResolved()) {
+                subscriptionUiHandler.postDelayed(this::maybeShowAdFreePromo, 1500L);
+            }
         });
         String savedLang = getSharedPreferences("app_prefs", MODE_PRIVATE).getString("app_language", "ar");
         if (!savedLang.equals(currentLang)) {
@@ -1477,13 +1480,12 @@ public class MainActivity extends AppCompatActivity {
 
     private void scheduleAdFreePromoTimer() {
         if (promoTimerRunnable != null) subscriptionUiHandler.removeCallbacks(promoTimerRunnable);
-        promoTimerRunnable = () -> maybeShowAdFreePromo(true);
+        promoTimerRunnable = this::maybeShowAdFreePromo;
         subscriptionUiHandler.postDelayed(promoTimerRunnable, 35_000L);
     }
 
-    private void maybeShowAdFreePromo(boolean timerTrigger) {
+    private void maybeShowAdFreePromo() {
         if (promoDialogShowing || isFinishing() || isDestroyed() || !AdFreePromoManager.isEligible(this)) return;
-        if (!timerTrigger && !(this instanceof MainActivity)) return;
         if (currentSmartDialog != null && currentSmartDialog.isShowing()) return;
         if (!getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("welcome_update_2027_shown", false)) return;
         if (playStoreExperience != null && playStoreExperience.isUpdateFlowActive()) return;

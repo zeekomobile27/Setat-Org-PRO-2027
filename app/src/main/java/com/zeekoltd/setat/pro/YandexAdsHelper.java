@@ -218,7 +218,15 @@ public class YandexAdsHelper {
     }
 
     public void showInterstitialAd(final Runnable onAdClosed) {
-        if (SubscriptionManager.getInstance().isProActive()) { if (onAdClosed != null) onAdClosed.run(); return; }
+        showInterstitialAd(onAdClosed, null);
+    }
+
+    /** The second callback fires only after a real fullscreen impression is dismissed. */
+    public void showInterstitialAd(final Runnable onAdClosed, @Nullable Runnable onActuallyClosed) {
+        if (SubscriptionManager.getInstance().isProActive()) {
+            if (onAdClosed != null) onAdClosed.run();
+            return;
+        }
         Activity activity = getActivity();
         if (mInterstitialAd == null || !isInterstitialLoaded || activity == null || !isActivityValid()) {
             if (onAdClosed != null) onAdClosed.run();
@@ -226,22 +234,34 @@ public class YandexAdsHelper {
         }
         InterstitialAd ad = mInterstitialAd;
         ad.setAdEventListener(new InterstitialAdEventListener() {
-            private void finish() {
+            private boolean finished;
+            private void finish(boolean wasDismissed) {
+                if (finished) return;
+                finished = true;
                 ad.setAdEventListener(null);
                 if (mInterstitialAd == ad) mInterstitialAd = null;
                 isInterstitialLoaded = false;
+                if (wasDismissed && onActuallyClosed != null) onActuallyClosed.run();
                 if (onAdClosed != null) onAdClosed.run();
             }
             @Override public void onAdShown() { mInterstitialAd = null; isInterstitialLoaded = false; }
             @Override public void onAdFailedToShow(@NonNull AdError error) {
                 android.util.Log.e("YandexAds", "Interstitial failed to show: " + error.getDescription());
-                finish();
+                finish(false);
             }
-            @Override public void onAdDismissed() { finish(); }
+            @Override public void onAdDismissed() { finish(true); }
             @Override public void onAdClicked() { }
             @Override public void onAdImpression(@Nullable ImpressionData data) { }
         });
-        ad.show(activity);
+        try {
+            ad.show(activity);
+        } catch (RuntimeException error) {
+            android.util.Log.e("YandexAds", "Interstitial show threw an exception", error);
+            ad.setAdEventListener(null);
+            if (mInterstitialAd == ad) mInterstitialAd = null;
+            isInterstitialLoaded = false;
+            if (onAdClosed != null) onAdClosed.run();
+        }
     }
 
     public boolean isInterstitialReady() { return !SubscriptionManager.getInstance().isProActive() && isInterstitialLoaded && mInterstitialAd != null; }

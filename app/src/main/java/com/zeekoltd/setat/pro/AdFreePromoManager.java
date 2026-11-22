@@ -13,6 +13,7 @@ public final class AdFreePromoManager {
     private static final long COOLDOWN_MS = 48L * 60L * 60L * 1000L;
     private static final long BACKOFF_MS = 7L * 24L * 60L * 60L * 1000L;
     private static boolean enteredSession;
+    private static boolean adCloseTriggerPending;
 
     private AdFreePromoManager() { }
     private static SharedPreferences prefs(Context context) { return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
@@ -26,11 +27,19 @@ public final class AdFreePromoManager {
     }
 
     public static boolean isEligible(Context context) {
-        if (SubscriptionManager.getInstance().isProActive()) return false;
+        if (SubscriptionManager.getInstance().isProActive() || !SubscriptionManager.getInstance().isStatusResolved()) return false;
         SharedPreferences p = prefs(context);
         if (p.getInt(KEY_SESSIONS, 0) < 2 || p.getBoolean(KEY_SHOWN_SESSION, false)) return false;
         long cooldown = p.getInt(KEY_DISMISSED, 0) >= 2 ? BACKOFF_MS : COOLDOWN_MS;
         return System.currentTimeMillis() - p.getLong(KEY_LAST_SHOWN, 0L) >= cooldown;
+    }
+
+    public static void onFullscreenAdClosed() { adCloseTriggerPending = true; }
+
+    public static boolean consumeFullscreenAdClosedTrigger() {
+        boolean pending = adCloseTriggerPending;
+        adCloseTriggerPending = false;
+        return pending;
     }
 
     public static void markShown(Context context) {

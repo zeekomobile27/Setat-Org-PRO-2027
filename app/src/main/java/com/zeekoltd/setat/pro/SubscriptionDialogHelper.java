@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -33,7 +36,7 @@ public final class SubscriptionDialogHelper {
         }
         final boolean en = "en".equals(lang);
         View root = LayoutInflater.from(activity).inflate(R.layout.dialog_base_glass, null, false);
-        Dialog dialog = createDialog(activity, root);
+        Dialog dialog = createDialog(activity, root, lang);
         MovingBorderView border = root.findViewById(R.id.centerMovingBorder);
         if (border != null) { border.setCornerRadius(14f); border.setGlowColor("#FFD700"); border.setContinuousMode(true); }
 
@@ -62,13 +65,16 @@ public final class SubscriptionDialogHelper {
         subscribeText.setTextSize(13);
         subscribeText.setSingleLine(true);
         subscribeText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        View subscribeRow = (View) subscribeText.getParent().getParent();
         ProgressBar progress = new ProgressBar(activity);
         progress.setIndeterminate(true);
         progress.setVisibility(View.GONE);
-        FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(dp(activity, 18), dp(activity, 18), Gravity.END | Gravity.CENTER_VERTICAL);
-        progressParams.rightMargin = dp(activity, 14);
-        ((ViewGroup) subscribeRow).addView(progress, progressParams);
+        if (subscribeText.getParent() instanceof FrameLayout) {
+            FrameLayout buttonContent = (FrameLayout) subscribeText.getParent();
+            FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(
+                    dp(activity, 18), dp(activity, 18), Gravity.END | Gravity.CENTER_VERTICAL);
+            progressParams.rightMargin = dp(activity, 14);
+            buttonContent.addView(progress, progressParams);
+        }
 
         final Package[] selected = {null};
         subscribeText.setOnClickListener(v -> {
@@ -96,6 +102,11 @@ public final class SubscriptionDialogHelper {
                     subscribeText.setEnabled(true);
                     if (!userCancelled) Toast.makeText(activity, en ? "Purchase could not be completed. Please try again." : "تعذر إكمال الشراء. يرجى المحاولة مرة أخرى.", Toast.LENGTH_LONG).show();
                 }
+                @Override public void onUnavailable() {
+                    progress.setVisibility(View.GONE);
+                    subscribeText.setEnabled(true);
+                    Toast.makeText(activity, en ? "Purchases are temporarily unavailable. Please try again." : "الشراء غير متاح مؤقتاً. يرجى المحاولة لاحقاً.", Toast.LENGTH_LONG).show();
+                }
             });
         });
 
@@ -112,6 +123,10 @@ public final class SubscriptionDialogHelper {
                     restoreText.setEnabled(true);
                     Toast.makeText(activity, en ? "Could not restore purchases. Please try again." : "تعذرت استعادة المشتريات. حاول مرة أخرى.", Toast.LENGTH_LONG).show();
                 }
+                @Override public void onUnavailable() {
+                    restoreText.setEnabled(true);
+                    Toast.makeText(activity, en ? "Purchases are temporarily unavailable. Please try again." : "الشراء غير متاح مؤقتاً. يرجى المحاولة لاحقاً.", Toast.LENGTH_LONG).show();
+                }
             });
         });
         TextView later = addButton(activity, buttons, en ? "Maybe Later" : "لاحقاً", "#A0A0A0", null);
@@ -126,7 +141,6 @@ public final class SubscriptionDialogHelper {
         complianceParams.topMargin = dp(activity, 4);
         buttons.addView(compliance, complianceParams);
         dialog.show();
-        setWindowSize(activity, dialog);
 
         SubscriptionManager.getInstance().fetchCurrentOffering((offering, pkg) -> {
             if (!dialog.isShowing() || activity.isFinishing()) return;
@@ -145,7 +159,7 @@ public final class SubscriptionDialogHelper {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         boolean en = "en".equals(lang);
         View root = LayoutInflater.from(activity).inflate(R.layout.dialog_base_glass, null, false);
-        Dialog dialog = createDialog(activity, root);
+        Dialog dialog = createDialog(activity, root, lang);
         MovingBorderView border = root.findViewById(R.id.centerMovingBorder);
         if (border != null) { border.setCornerRadius(14f); border.setGlowColor("#FFD700"); border.setContinuousMode(true); }
         LinearLayout content = root.findViewById(R.id.mainContentWrapper);
@@ -169,18 +183,40 @@ public final class SubscriptionDialogHelper {
         });
         TextView close = addButton(activity, buttons, en ? "Close" : "إغلاق", "#A0A0A0", null);
         close.setOnClickListener(v -> dialog.dismiss());
-        dialog.show(); setWindowSize(activity, dialog);
+        dialog.show();
     }
 
     private static void showPurchaseSuccess(Activity activity, boolean en) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
-        Toast.makeText(activity, en ? "VIP Activated! Enjoy an ad-free experience 👑" : "تم تفعيل عضوية VIP بنجاح! استمتع بالتطبيق بدون إعلانات 👑", Toast.LENGTH_LONG).show();
+        View root = LayoutInflater.from(activity).inflate(R.layout.dialog_base_glass, null, false);
+        Dialog dialog = createDialog(activity, root, en ? "en" : "ar");
+        MovingBorderView border = root.findViewById(R.id.centerMovingBorder);
+        if (border != null) { border.setCornerRadius(14f); border.setGlowColor("#FFD700"); border.setContinuousMode(true); }
+        TextView title = root.findViewById(R.id.tvDialogTitle);
+        title.setVisibility(View.VISIBLE);
+        title.setText(en ? "VIP Activated! 👑" : "تم تفعيل عضوية VIP بنجاح! 👑");
+        title.setTextColor(Color.parseColor("#FFD700"));
+        TextView description = root.findViewById(R.id.tvDialogDescription);
+        description.setVisibility(View.VISIBLE);
+        description.setText(en ? "Enjoy an ad-free experience. Thank you for your support!" : "استمتع بالتطبيق بدون إعلانات. شكراً لدعمك!");
+        LinearLayout buttons = root.findViewById(R.id.dialogDynamicContainer);
+        TextView close = addButton(activity, buttons, en ? "Close" : "إغلاق", "#A0A0A0", null);
+        close.setOnClickListener(v -> dialog.dismiss());
+        dialog.show();
     }
 
-    private static Dialog createDialog(Activity activity, View root) {
-        Dialog dialog = new Dialog(activity);
+    private static Dialog createDialog(Activity activity, View root, String lang) {
+        Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        root.setLayoutDirection("en".equals(lang) ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL);
         dialog.setContentView(root);
-        if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.65f);
+        }
         dialog.setCancelable(true);
         return dialog;
     }
@@ -190,14 +226,12 @@ public final class SubscriptionDialogHelper {
         TextView text = button.findViewById(R.id.tvButtonText);
         text.setText(label); text.setTextColor(Color.parseColor(color));
         container.addView(button);
-        if (listener != null) button.setOnClickListener(listener);
-        // The button label receives taps; its wrapper is returned for assigning behavior through the label too.
-        button.setOnClickListener(v -> { if (listener != null) listener.onClick(v); });
+        button.setOnClickListener(v -> {
+            if (listener != null) listener.onClick(v);
+            else text.performClick();
+        });
         return text;
     }
 
     private static int dp(Activity activity, int value) { return (int) (value * activity.getResources().getDisplayMetrics().density + 0.5f); }
-    private static void setWindowSize(Activity activity, Dialog dialog) {
-        if (dialog.getWindow() != null) dialog.getWindow().setLayout(dp(activity, 340), ViewGroup.LayoutParams.WRAP_CONTENT);
-    }
 }
