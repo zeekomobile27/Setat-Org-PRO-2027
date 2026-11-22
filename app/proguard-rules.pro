@@ -71,3 +71,6 @@
 
 # Keep the merged rule export used by CI for diagnosis.
 -printconfiguration build/outputs/mapping/release/r8-merged-configuration.txt
+
+# RevenueCat ships consumer rules; preserve its public SDK types for reflective paths.
+-keep class com.revenuecat.purchases.** { *; }

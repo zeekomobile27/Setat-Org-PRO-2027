@@ -63,6 +63,9 @@ android {
 
 dependencies {
 
+    // RevenueCat Google Play subscriptions. Latest stable checked 2026-11-22.
+    implementation 'com.revenuecat.purchases:purchases:11.4.2'
+
     // AndroidX - stable releases checked 2026-11-05
     implementation 'androidx.appcompat:appcompat:1.8.0'
     implementation 'com.google.android.material:material:1.14.0'
