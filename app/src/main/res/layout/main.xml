@@ -312,17 +312,6 @@
                         android:ellipsize="end"
                         android:gravity="start"/>
 
-                    <FrameLayout
-                        android:layout_width="26dp"
-                        android:layout_height="26dp"
-                        android:background="@drawable/bg_glass_circle_border">
-                        <ImageView
-                            android:layout_width="14dp"
-                            android:layout_height="14dp"
-                            android:layout_gravity="center"
-                            android:src="@drawable/ic_search_filter"
-                            app:tint="#FFD700"/>
-                    </FrameLayout>
                 </LinearLayout>
             </FrameLayout>
 
