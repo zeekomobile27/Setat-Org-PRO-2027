@@ -37,6 +37,7 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import android.app.Dialog;
 import android.graphics.drawable.ColorDrawable;
@@ -71,6 +72,17 @@ public class SupportChatActivity extends AppCompatActivity {
     
     // 🌟 مساعد إعلانات أدموب الجديد 🌟
     private YandexAdsHelper yandexAdsHelper;
+
+    /** Firebase callbacks can arrive after onDestroy() has shut down this Activity's executor. */
+    private void executeBackgroundTask(Runnable task) {
+        ExecutorService executor = executorService;
+        if (executor == null || executor.isShutdown() || isFinishing() || isDestroyed()) return;
+        try {
+            executor.execute(task);
+        } catch (RejectedExecutionException ignored) {
+            // The Activity may have been destroyed between the check and execute().
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -537,7 +549,7 @@ public class SupportChatActivity extends AppCompatActivity {
                 public void onDataChange(DataSnapshot snapshot) {
                     String base64 = snapshot.getValue(String.class);
                     if (base64 != null && !base64.isEmpty()) {
-                        executorService.execute(() -> {
+                        executeBackgroundTask(() -> {
                             try {
                                 Bitmap bitmap = BitmapDecodeUtils.decodeBase64Sampled(base64, 256);
                                 if (bitmap != null) {
@@ -857,7 +869,7 @@ public class SupportChatActivity extends AppCompatActivity {
                         public void onDataChange(DataSnapshot snapshot) {
                             String base64 = snapshot.getValue(String.class);
                             if (base64 != null && !base64.isEmpty()) {
-                                executorService.execute(() -> {
+                                executeBackgroundTask(() -> {
                                     try {
                                                 Bitmap bitmap = BitmapDecodeUtils.decodeBase64Sampled(base64, 256);
                                         if (bitmap != null) {

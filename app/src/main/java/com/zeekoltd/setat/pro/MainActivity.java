@@ -114,6 +114,8 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<IntentSenderRequest> playUpdateLauncher;
     private PlayStoreExperience playStoreExperience;
     private final Handler playStoreHandler = new Handler(Looper.getMainLooper());
+    private final Handler notificationHandler = new Handler(Looper.getMainLooper());
+    private final Runnable notificationPermissionCheckRunnable = this::checkAndRequestNotifications;
     private Runnable reviewPromptRunnable;
     
     public Dialog googleSignInLoadingDialog = null; 
@@ -494,7 +496,7 @@ public class MainActivity extends AppCompatActivity {
         setupFrameLayouts();
         setupSmartBanner();
         
-        new Handler(Looper.getMainLooper()).postDelayed(this::checkAndRequestNotifications, 2000);
+        notificationHandler.postDelayed(notificationPermissionCheckRunnable, 2000);
         if (mAuth.getCurrentUser() != null) FirebaseMessaging.getInstance().subscribeToTopic("logged_in_users");
     }
 
@@ -696,6 +698,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void checkAndRequestNotifications() {
+        // A delayed callback may outlive this Activity while it is being recreated or closed.
+        if (isFinishing() || isDestroyed()
+                || !getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                || requestPermissionLauncher == null) return;
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 
@@ -704,13 +710,19 @@ public class MainActivity extends AppCompatActivity {
 
                 if (!isPermissionRequestedBefore) {
                     prefs.edit().putBoolean("notification_requested_before", true).apply();
-                    requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS);
+                    launchNotificationPermissionRequest();
                 } else {
                     if (shouldShowRationaleForPermission()) showNotificationWarningDialog();
                     else showNotificationWarningDialog();
                 }
             }
         }
+    }
+
+    private void launchNotificationPermissionRequest() {
+        if (requestPermissionLauncher == null || isFinishing() || isDestroyed()
+                || !getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return;
+        requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS);
     }
     
     private boolean shouldShowRationaleForPermission() {
@@ -789,7 +801,7 @@ public class MainActivity extends AppCompatActivity {
             btnAllow.setOnClickListener(v -> {
                 dialog.dismiss();
                 if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    if (shouldShowRationaleForPermission()) requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS);
+                    if (shouldShowRationaleForPermission()) launchNotificationPermissionRequest();
                     else {
                         Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
                         Uri uri = Uri.fromParts("package", getPackageName(), null);
@@ -1553,6 +1565,7 @@ public class MainActivity extends AppCompatActivity {
     @Override 
     protected void onDestroy() { 
         super.onDestroy();
+        notificationHandler.removeCallbacks(notificationPermissionCheckRunnable);
         if (reviewPromptRunnable != null) playStoreHandler.removeCallbacks(reviewPromptRunnable);
         if (promoTimerRunnable != null) subscriptionUiHandler.removeCallbacks(promoTimerRunnable);
         subscriptionUiHandler.removeCallbacksAndMessages(null);
