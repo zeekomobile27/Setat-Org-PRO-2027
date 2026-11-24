@@ -88,15 +88,18 @@ dependencies {
 
     // Yandex Mobile Ads core plus only the seven requested demand sources:
     // Google AdMob, Unity Ads, InMobi, Yandex Ads, Pangle, BIGO Ads, AppLovin.
-    implementation 'com.yandex.android:mobileads:8.6.0'
-    implementation 'com.yandex.ads.mediation:mobileads-google-nextgen:1.3.1.0'
-    implementation 'com.yandex.ads.mediation:mobileads-unityads:4.20.0.1'
-    implementation 'com.yandex.ads.mediation:mobileads-inmobi:11.4.1.1'
-    implementation 'com.yandex.ads.mediation:mobileads-pangle:8.3.0.3.0'
-    implementation 'com.yandex.ads.mediation:mobileads-bigoads:6.1.0.0'
-    implementation 'com.yandex.ads.mediation:mobileads-applovin:13.6.3.3'
+    // Yandex Mobile Ads
+    implementation 'com.yandex.android:mobileads:8.7.0'
 
-    // Yandex AppMetrica analytics.
+// Mediation adapters
+    implementation 'com.yandex.ads.mediation:mobileads-google-nextgen:1.6.0.0'
+    implementation 'com.yandex.ads.mediation:mobileads-unityads:4.20.0.2'
+    implementation 'com.yandex.ads.mediation:mobileads-inmobi:11.4.1.2'
+    implementation 'com.yandex.ads.mediation:mobileads-pangle:8.3.0.4.0'
+    implementation 'com.yandex.ads.mediation:mobileads-bigoads:6.2.0.0'
+    implementation 'com.yandex.ads.mediation:mobileads-applovin:13.6.4.0'
+
+// AppMetrica Analytics
     implementation 'io.appmetrica.analytics:analytics:8.6.0'
 
     // Official Google Play in-app update and review flows.
