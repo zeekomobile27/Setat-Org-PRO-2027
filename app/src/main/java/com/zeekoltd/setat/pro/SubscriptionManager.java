@@ -37,7 +37,8 @@ public final class SubscriptionManager {
     public interface StatusListener { void onStatusChanged(boolean active); }
     @FunctionalInterface
     public interface OfferingListener {
-        void onOfferingLoaded(@Nullable Offering offering, @Nullable Package monthlyPackage);
+        void onOfferingLoaded(@Nullable Offering offering, @Nullable Package weeklyPackage,
+                              @Nullable Package monthlyPackage);
     }
     public interface PurchaseResultListener {
         void onSuccess(boolean active);
@@ -84,6 +85,27 @@ public final class SubscriptionManager {
 
     public boolean isProActive() { return proActive; }
     public boolean isStatusResolved() { return statusResolved; }
+
+    @Nullable
+    public String getActivePlanStoreProductIdentifier() {
+        CustomerInfo info = latestCustomerInfo;
+        if (info == null || !hasVerifiedPro(info)) return null;
+        EntitlementInfo entitlement = info.getEntitlements().get(ENTITLEMENT_ID);
+        if (entitlement == null) return null;
+
+        // Google Play identifies a base plan using two fields in EntitlementInfo:
+        // productIdentifier is the subscription ID and productPlanIdentifier is
+        // the base plan ID. RevenueCat StoreProduct.id represents both as
+        // "subscriptionId:basePlanId".
+        String subscriptionId = entitlement.getProductIdentifier();
+        String basePlanId = entitlement.getProductPlanIdentifier();
+        if (subscriptionId == null || subscriptionId.isEmpty()) return null;
+        if (basePlanId == null || basePlanId.isEmpty()
+                || subscriptionId.endsWith(":" + basePlanId)) {
+            return subscriptionId;
+        }
+        return subscriptionId + ":" + basePlanId;
+    }
 
     public void addStatusListener(@NonNull StatusListener listener) {
         listeners.add(listener);
@@ -157,47 +179,55 @@ public final class SubscriptionManager {
     public void fetchCurrentOffering(@NonNull OfferingListener callback) {
         ensureInitialized();
         if (!initialized) {
-            callback.onOfferingLoaded(null, null);
+            callback.onOfferingLoaded(null, null, null);
             return;
         }
         Purchases.getSharedInstance().getOfferings(new ReceiveOfferingsCallback() {
             @Override public void onReceived(@NonNull Offerings offerings) {
                 Offering offering = offerings.getCurrent();
+                Package weekly = null;
                 Package monthly = null;
                 if (offering != null) {
-                    for (Package candidate : offering.getAvailablePackages()) {
-                        if (candidate.getPackageType() == com.revenuecat.purchases.PackageType.MONTHLY) {
-                            monthly = candidate;
-                            break;
-                        }
-                        // Custom package IDs do not encode a billing period. Accept one only
-                        // when its actual store product confirms a one-month renewal period.
-                        if (candidate.getPackageType() == com.revenuecat.purchases.PackageType.CUSTOM
-                                && candidate.getProduct().getPeriod() != null
-                                && "P1M".equals(candidate.getProduct().getPeriod().getIso8601())) {
-                            monthly = candidate;
-                            break;
-                        }
-                    }
-                    // Some RevenueCat dashboards expose a single monthly product as a
-                    // custom package. In that case, use the sole available package only
-                    // after its store product confirms a one-month billing period.
-                    if (monthly == null && offering.getAvailablePackages().size() == 1) {
-                        Package onlyPackage = offering.getAvailablePackages().get(0);
-                        if (onlyPackage.getProduct().getPeriod() != null
-                                && "P1M".equals(onlyPackage.getProduct().getPeriod().getIso8601())) {
-                            monthly = onlyPackage;
-                        }
-                    }
+                    weekly = standardOrUniquePeriodPackage(offering, true, "P1W");
+                    monthly = standardOrUniquePeriodPackage(offering, false, "P1M");
                 }
-                callback.onOfferingLoaded(offering, monthly);
+                callback.onOfferingLoaded(offering, weekly, monthly);
             }
-            @Override public void onError(@NonNull PurchasesError error) { callback.onOfferingLoaded(null, null); }
+            @Override public void onError(@NonNull PurchasesError error) {
+                callback.onOfferingLoaded(null, null, null);
+            }
         });
     }
 
-    public void purchaseMonthlyPackage(@NonNull Activity activity, @NonNull Package pkg,
-                                       @NonNull PurchaseResultListener callback) {
+    @Nullable
+    private Package standardOrUniquePeriodPackage(@NonNull Offering offering,
+                                                   boolean weekly,
+                                                   @NonNull String expectedPeriod) {
+        // Prefer RevenueCat's standard package type ($rc_weekly / $rc_monthly).
+        Package standard = weekly ? offering.getWeekly() : offering.getMonthly();
+        if (standard != null) {
+            return hasPeriod(standard, expectedPeriod) ? standard : null;
+        }
+
+        // Custom package fallback: accept the requested billing period only when
+        // there is exactly one matching product, never whichever duplicate happens
+        // to appear last in the Offering.
+        Package match = null;
+        for (Package candidate : offering.getAvailablePackages()) {
+            if (!hasPeriod(candidate, expectedPeriod)) continue;
+            if (match != null) return null;
+            match = candidate;
+        }
+        return match;
+    }
+
+    private boolean hasPeriod(@NonNull Package pkg, @NonNull String expectedPeriod) {
+        return pkg.getProduct().getPeriod() != null
+                && expectedPeriod.equals(pkg.getProduct().getPeriod().getIso8601());
+    }
+
+    public void purchaseSubscriptionPackage(@NonNull Activity activity, @NonNull Package pkg,
+                                            @NonNull PurchaseResultListener callback) {
         ensureInitialized();
         if (activity.isFinishing() || activity.isDestroyed()) return;
         if (!initialized) { callback.onUnavailable(); return; }

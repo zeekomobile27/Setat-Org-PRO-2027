@@ -21,6 +21,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.constraintlayout.widget.ConstraintLayout;
 
 import com.revenuecat.purchases.Package;
@@ -36,6 +37,12 @@ public final class SubscriptionDialogHelper {
             showActiveMembership(activity, lang);
             return;
         }
+        showPlanOptions(activity, lang, false);
+    }
+
+    private static void showPlanOptions(@NonNull Activity activity, @NonNull String lang,
+                                       boolean changingPlan) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
         final boolean en = "en".equals(lang);
         View root = LayoutInflater.from(activity).inflate(R.layout.dialog_base_glass, null, false);
         LinearLayout content = makeScrollableContent(activity, root);
@@ -46,7 +53,9 @@ public final class SubscriptionDialogHelper {
         TextView title = root.findViewById(R.id.tvDialogTitle);
         TextView description = root.findViewById(R.id.tvDialogDescription);
         title.setVisibility(View.VISIBLE);
-        title.setText(en ? "Upgrade to VIP 👑" : "ارتقِ بتجربتك إلى VIP 👑");
+        title.setText(changingPlan
+                ? (en ? "Change VIP plan 👑" : "تغيير خطة VIP 👑")
+                : (en ? "Upgrade to VIP 👑" : "ارتقِ بتجربتك إلى VIP 👑"));
         title.setTextColor(Color.parseColor("#FFD700"));
         title.setTextSize(17f);
         setMarketingBullets(activity, content, description, en);
@@ -67,55 +76,24 @@ public final class SubscriptionDialogHelper {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         purchaseRowParams.bottomMargin = dp(activity, 2);
         buttons.addView(purchaseRow, purchaseRowParams);
-        TextView subscribeText = addCardButton(activity, purchaseRow,
-                en ? "Subscribe Now\nLoading price…" : "اشترك الآن\nجاري تحميل السعر…", "#FFD700", true);
-        ProgressBar progress = new ProgressBar(activity);
-        progress.setIndeterminate(true);
-        progress.setVisibility(View.GONE);
-        if (subscribeText.getParent() instanceof FrameLayout) {
-            FrameLayout buttonContent = (FrameLayout) subscribeText.getParent();
-            FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(
-                    dp(activity, 18), dp(activity, 18), Gravity.END | Gravity.CENTER_VERTICAL);
-            progressParams.rightMargin = dp(activity, 14);
-            buttonContent.addView(progress, progressParams);
-        }
+        TextView weeklyText = addCardButton(activity, purchaseRow,
+                en ? "Weekly\nLoading price…" : "أسبوعي\nجاري تحميل السعر…", "#00FFFF", true);
+        TextView monthlyText = addCardButton(activity, purchaseRow,
+                en ? "Monthly\nLoading price…" : "شهري\nجاري تحميل السعر…", "#FFD700", true);
+        ProgressBar weeklyProgress = addProgressIndicator(activity, weeklyText);
+        ProgressBar monthlyProgress = addProgressIndicator(activity, monthlyText);
+        weeklyText.setEnabled(false);
+        monthlyText.setEnabled(false);
 
-        final Package[] selected = {null};
-        subscribeText.setOnClickListener(v -> {
-            Package pkg = selected[0];
-            if (pkg == null) {
-                Toast.makeText(activity, en ? "Subscription plan is being activated, please try again later" : "باقة الاشتراك قيد التفعيل حالياً، يرجى المحاولة لاحقاً", Toast.LENGTH_LONG).show();
-                return;
-            }
-            subscribeText.setEnabled(false);
-            progress.setVisibility(View.VISIBLE);
-            SubscriptionManager.getInstance().purchaseMonthlyPackage(activity, pkg, new SubscriptionManager.PurchaseResultListener() {
-                @Override public void onSuccess(boolean active) {
-                    progress.setVisibility(View.GONE);
-                    subscribeText.setEnabled(true);
-                    if (!active) {
-                        Toast.makeText(activity, en ? "Purchase is being verified. Please check again shortly." : "يجري التحقق من الشراء. يرجى إعادة المحاولة بعد قليل.", Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    dialog.dismiss();
-                    AdFreePromoManager.markPurchased(activity);
-                    showPurchaseSuccess(activity, en);
-                }
-                @Override public void onError(@NonNull PurchasesError error, boolean userCancelled) {
-                    progress.setVisibility(View.GONE);
-                    subscribeText.setEnabled(true);
-                    if (!userCancelled) Toast.makeText(activity, en ? "Purchase could not be completed. Please try again." : "تعذر إكمال الشراء. يرجى المحاولة مرة أخرى.", Toast.LENGTH_LONG).show();
-                }
-                @Override public void onUnavailable() {
-                    progress.setVisibility(View.GONE);
-                    subscribeText.setEnabled(true);
-                    Toast.makeText(activity, en ? "Purchases are temporarily unavailable. Please try again." : "الشراء غير متاح مؤقتاً. يرجى المحاولة لاحقاً.", Toast.LENGTH_LONG).show();
-                }
-            });
-        });
+        final Package[] weeklySelected = {null};
+        final Package[] monthlySelected = {null};
+        weeklyText.setOnClickListener(v -> beginPurchase(activity, dialog, en, changingPlan,
+                weeklySelected[0], weeklyText, monthlyText, weeklyProgress));
+        monthlyText.setOnClickListener(v -> beginPurchase(activity, dialog, en, changingPlan,
+                monthlySelected[0], monthlyText, weeklyText, monthlyProgress));
 
-        TextView restoreText = addCardButton(activity, purchaseRow,
-                en ? "Restore\nPurchases" : "استعادة\nالمشتريات", "#00FFFF", false);
+        TextView restoreText = addButton(activity, buttons,
+                en ? "Restore purchases" : "استعادة المشتريات", "#00FFFF", null);
         restoreText.setOnClickListener(v -> {
             restoreText.setEnabled(false);
             SubscriptionManager.getInstance().restorePurchases(new SubscriptionManager.RestoreResultListener() {
@@ -134,11 +112,14 @@ public final class SubscriptionDialogHelper {
                 }
             });
         });
-        TextView later = addButton(activity, buttons, en ? "Maybe Later" : "لاحقاً", "#A0A0A0", null);
-        later.setOnClickListener(v -> { AdFreePromoManager.markLater(activity); dialog.dismiss(); });
+        TextView close = addButton(activity, buttons, en ? "Close" : "إغلاق", "#A0A0A0", null);
+        close.setOnClickListener(v -> {
+            if (!changingPlan) AdFreePromoManager.markLater(activity);
+            dialog.dismiss();
+        });
         TextView compliance = new TextView(activity);
-        compliance.setText(en ? "Auto-renewable monthly plan via Google Play."
-                : "اشتراك شهري يتجدد تلقائياً عبر Google Play.");
+        compliance.setText(en ? "Auto-renews via Google Play. Cancel anytime."
+                : "يتجدد تلقائياً عبر Google Play. ألغِه بأي وقت.");
         compliance.setTextColor(Color.parseColor("#B3FFFFFF"));
         compliance.setTextSize(10);
         compliance.setGravity(Gravity.CENTER);
@@ -147,16 +128,112 @@ public final class SubscriptionDialogHelper {
         buttons.addView(compliance, complianceParams);
         dialog.show();
 
-        SubscriptionManager.getInstance().fetchCurrentOffering((offering, pkg) -> {
+        SubscriptionManager.getInstance().fetchCurrentOffering((offering, weekly, monthly) -> {
             if (!dialog.isShowing() || activity.isFinishing()) return;
-            if (pkg == null) {
-                subscribeText.setText(en ? "Plan activating\nTry again later" : "الباقة قيد التفعيل\nحاول لاحقاً");
-                selected[0] = null;
+            weeklySelected[0] = weekly;
+            monthlySelected[0] = monthly;
+            String activeProductId = changingPlan
+                    ? SubscriptionManager.getInstance().getActivePlanStoreProductIdentifier() : null;
+            if (changingPlan && activeProductId == null) {
+                String unavailable = en ? "Current plan unavailable\nRestore purchases first"
+                        : "تعذر تحديد خطتك الحالية\nاستعد المشتريات أولاً";
+                weeklyText.setText(unavailable);
+                monthlyText.setText(unavailable);
+                weeklyText.setEnabled(false);
+                monthlyText.setEnabled(false);
                 return;
             }
-            selected[0] = pkg;
-            String price = pkg.getProduct().getPrice().getFormatted();
-            subscribeText.setText(en ? "Subscribe Now\n" + price + " / month" : "اشترك الآن\n" + price + " / شهرياً");
+            setPlanCard(weeklyText, weekly, activeProductId, changingPlan, en, true);
+            setPlanCard(monthlyText, monthly, activeProductId, changingPlan, en, false);
+        });
+    }
+
+    private static ProgressBar addProgressIndicator(Activity activity, TextView text) {
+        ProgressBar progress = new ProgressBar(activity);
+        progress.setIndeterminate(true);
+        progress.setVisibility(View.GONE);
+        if (text.getParent() instanceof FrameLayout) {
+            FrameLayout buttonContent = (FrameLayout) text.getParent();
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                    dp(activity, 18), dp(activity, 18), Gravity.END | Gravity.CENTER_VERTICAL);
+            params.rightMargin = dp(activity, 14);
+            buttonContent.addView(progress, params);
+        }
+        return progress;
+    }
+
+    private static void setPlanCard(TextView text, @Nullable Package pkg,
+                                    @Nullable String activeProductId, boolean changingPlan,
+                                    boolean en, boolean weekly) {
+        if (pkg == null) {
+            text.setText(en ? "Plan unavailable\nTry again later" : "الخطة غير متاحة\nحاول لاحقاً");
+            text.setEnabled(false);
+            return;
+        }
+        String price = pkg.getProduct().getPrice().getFormatted();
+        String period = en ? (weekly ? " / week" : " / month") : (weekly ? " / أسبوع" : " / شهر");
+        boolean isCurrent = changingPlan && activeProductId != null
+                && activeProductId.equals(pkg.getProduct().getId());
+        String label;
+        if (isCurrent) {
+            label = en ? "Current plan\n" + price + period : "الخطة الحالية\n" + price + period;
+            text.setEnabled(false);
+        } else if (changingPlan) {
+            label = en ? "Change plan\n" + price + period : "تغيير الخطة\n" + price + period;
+            text.setEnabled(true);
+        } else {
+            label = en ? (weekly ? "Weekly\n" : "Monthly\n") + price + period
+                    : (weekly ? "أسبوعي\n" : "شهري\n") + price + period;
+            text.setEnabled(true);
+        }
+        text.setText(label);
+    }
+
+    private static void beginPurchase(Activity activity, Dialog dialog, boolean en,
+                                      boolean changingPlan, @Nullable Package pkg,
+                                      TextView selectedText, TextView otherText,
+                                      ProgressBar selectedProgress) {
+        if (pkg == null || activity.isFinishing() || activity.isDestroyed()) {
+            Toast.makeText(activity, en ? "Plan is temporarily unavailable. Please try again."
+                    : "الخطة غير متاحة مؤقتاً. حاول مرة أخرى.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        boolean selectedWasEnabled = selectedText.isEnabled();
+        boolean otherWasEnabled = otherText.isEnabled();
+        selectedText.setEnabled(false);
+        otherText.setEnabled(false);
+        selectedProgress.setVisibility(View.VISIBLE);
+        SubscriptionManager.getInstance().purchaseSubscriptionPackage(activity, pkg,
+                new SubscriptionManager.PurchaseResultListener() {
+            private void resetButtons() {
+                selectedProgress.setVisibility(View.GONE);
+                if (dialog.isShowing()) {
+                    selectedText.setEnabled(selectedWasEnabled);
+                    otherText.setEnabled(otherWasEnabled);
+                }
+            }
+            @Override public void onSuccess(boolean active) {
+                resetButtons();
+                if (!active) {
+                    Toast.makeText(activity, en ? "Purchase is being verified. Please check again shortly."
+                            : "يجري التحقق من الشراء. يرجى المحاولة بعد قليل.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                dialog.dismiss();
+                AdFreePromoManager.markPurchased(activity);
+                showPurchaseSuccess(activity, en, changingPlan);
+            }
+            @Override public void onError(@NonNull PurchasesError error, boolean userCancelled) {
+                resetButtons();
+                if (!userCancelled) Toast.makeText(activity,
+                        en ? "Purchase could not be completed. Please try again."
+                                : "تعذر إكمال الشراء. حاول مرة أخرى.", Toast.LENGTH_LONG).show();
+            }
+            @Override public void onUnavailable() {
+                resetButtons();
+                Toast.makeText(activity, en ? "Purchases are temporarily unavailable. Please try again."
+                        : "الشراء غير متاح مؤقتاً. حاول مرة أخرى.", Toast.LENGTH_LONG).show();
+            }
         });
     }
 
@@ -181,6 +258,12 @@ public final class SubscriptionDialogHelper {
         TextView desc = root.findViewById(R.id.tvDialogDescription);
         desc.setVisibility(View.VISIBLE); desc.setText(en ? "Thank you for supporting the app. Your experience is ad-free." : "شكراً لدعمك للتطبيق. استمتع بتجربة خالية من الإعلانات.");
         LinearLayout buttons = root.findViewById(R.id.dialogDynamicContainer);
+        TextView changePlan = addButton(activity, buttons,
+                en ? "Change subscription plan" : "تغيير خطة الاشتراك", "#00FFFF", null);
+        changePlan.setOnClickListener(v -> {
+            dialog.dismiss();
+            showPlanOptions(activity, lang, true);
+        });
         TextView manage = addButton(activity, buttons, en ? "Manage subscription in Google Play" : "إدارة الاشتراك في Google Play", "#FFD700", null);
         manage.setTextSize(14);
         manage.setOnClickListener(v -> {
@@ -193,6 +276,10 @@ public final class SubscriptionDialogHelper {
     }
 
     private static void showPurchaseSuccess(Activity activity, boolean en) {
+        showPurchaseSuccess(activity, en, false);
+    }
+
+    private static void showPurchaseSuccess(Activity activity, boolean en, boolean changingPlan) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         View root = LayoutInflater.from(activity).inflate(R.layout.dialog_base_glass, null, false);
         makeScrollableContent(activity, root);
@@ -201,11 +288,17 @@ public final class SubscriptionDialogHelper {
         if (border != null) { border.setCornerRadius(14f); border.setGlowColor("#FFD700"); border.setContinuousMode(true); }
         TextView title = root.findViewById(R.id.tvDialogTitle);
         title.setVisibility(View.VISIBLE);
-        title.setText(en ? "VIP Activated! 👑" : "تم تفعيل عضوية VIP بنجاح! 👑");
+        title.setText(changingPlan
+                ? (en ? "Plan change confirmed 👑" : "تم تأكيد تغيير الخطة 👑")
+                : (en ? "VIP Activated! 👑" : "تم تفعيل عضوية VIP بنجاح! 👑"));
         title.setTextColor(Color.parseColor("#FFD700"));
         TextView description = root.findViewById(R.id.tvDialogDescription);
         description.setVisibility(View.VISIBLE);
-        description.setText(en ? "Enjoy an ad-free experience. Thank you for your support!" : "استمتع بالتطبيق بدون إعلانات. شكراً لدعمك!");
+        description.setText(changingPlan
+                ? (en ? "Google Play will apply the change according to your subscription settings."
+                        : "سيطبّق Google Play التغيير وفق إعدادات اشتراكك.")
+                : (en ? "Enjoy an ad-free experience. Thank you for your support!"
+                        : "استمتع بالتطبيق بدون إعلانات. شكراً لدعمك!"));
         LinearLayout buttons = root.findViewById(R.id.dialogDynamicContainer);
         TextView close = addButton(activity, buttons, en ? "Close" : "إغلاق", "#A0A0A0", null);
         close.setOnClickListener(v -> dialog.dismiss());
@@ -289,8 +382,8 @@ public final class SubscriptionDialogHelper {
         bullets.setOrientation(LinearLayout.VERTICAL);
         bullets.setGravity(Gravity.CENTER_HORIZONTAL);
         String[] lines = en
-                ? new String[]{"✨ Browse & download 100% ad-free", "⚡ Faster speed & pure playing focus", "🛡️ Cancel anytime via Google Play"}
-                : new String[]{"✨ تصفح وتحميل بدون أي إعلانات", "⚡ أداء أسرع وتركيز كامل أثناء العزف", "🛡️ إلغاء الاشتراك بأي وقت من Google Play"};
+                ? new String[]{"✨ Browse and download ad-free", "⚡ Enjoy uninterrupted playing", "🛡️ Cancel anytime in Google Play"}
+                : new String[]{"✨ تصفح وحمّل بدون إعلانات", "⚡ عزف متواصل بلا إعلانات", "🛡️ ألغِ الاشتراك بأي وقت"};
         for (int i = 0; i < lines.length; i++) {
             TextView line = new TextView(activity);
             line.setText(lines[i]);
@@ -299,16 +392,15 @@ public final class SubscriptionDialogHelper {
             line.setGravity(Gravity.CENTER);
             line.setSingleLine(true);
             line.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            line.setLineSpacing(2f * activity.getResources().getDisplayMetrics().density, 1.05f);
+            line.setLineSpacing(0f, 1f);
             LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i < lines.length - 1) lineParams.bottomMargin = dp(activity, 2);
             bullets.addView(line, lineParams);
         }
         int descriptionIndex = content.indexOfChild(description);
         LinearLayout.LayoutParams bulletsParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bulletsParams.bottomMargin = dp(activity, 8);
+        bulletsParams.bottomMargin = dp(activity, 4);
         content.addView(bullets, Math.max(0, descriptionIndex), bulletsParams);
     }
 
