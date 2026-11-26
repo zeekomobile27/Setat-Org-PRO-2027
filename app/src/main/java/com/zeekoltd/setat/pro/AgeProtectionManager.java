@@ -1,7 +1,16 @@
 package com.zeekoltd.setat.pro;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.text.InputFilter;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.TextView;
+import android.widget.ScrollView;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -27,7 +36,7 @@ import java.util.ArrayList;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.CopyOnWriteArraySet;
 
-/** Process-local safety policy. Never persist or transmit Play age data. All writes on main. */
+/** Age protection. Only the independently declared local category is saved; never Play signals or birth dates. All writes on main. */
 public final class AgeProtectionManager {
     enum State { CHECKING, NOT_REQUIRED, ADULT, TEEN, MINOR, UNKNOWN, LOCAL_SCREEN_REQUIRED, STORE_UNAVAILABLE, VERIFICATION_REQUIRED, APPROVAL_RESTRICTED }
     private static volatile State state = State.CHECKING;
@@ -48,16 +57,24 @@ public final class AgeProtectionManager {
     private static final long RETRY_DELAY_MS = 1_000L;
     private static final long RECOVERY_DELAY_MS = 30_000L;
     // Only an already-confirmed non-mandatory result may survive a short technical
-    // refresh failure. No persistent age cache and no fallback to ADULT.
+    // refresh failure. No persistent Play age cache and no fallback to ADULT.
     private static final long APPLICABILITY_GRACE_MS = 120_000L;
     private static long lastNonMandatoryResult;
     private static boolean mandatorySeen;
     private static Runnable applicabilityExpiry;
     // Local, self-declared screening is distinct from Play-provided signals.
     // It is never used after a failed applicability check or for mandatory sharing.
+    private static final String LOCAL_PREFS = "local_age_screen_v1";
+    private static final String LOCAL_CATEGORY = "category";
+    private static final String LOCAL_ADULT = "adult";
+    private static final String LOCAL_PROTECTED = "protected";
     private static boolean localAdult;
+    private static boolean localProtected;
+    private static boolean localModeAvailable;
+    private static boolean optionalAccessDeclined;
+    private static boolean officialResultActive;
     private static boolean localScreenOffered;
-    private static AlertDialog localScreen;
+    private static Dialog localScreen;
     private static WeakReference<Activity> localScreenOwner = new WeakReference<>(null);
 
 
@@ -82,10 +99,13 @@ public final class AgeProtectionManager {
     // Track the current screen, without starting a new query on each internal transition.
     public static void onActivityResumed(Activity activity, boolean foregroundEntry) {
         resumedActivity = new WeakReference<>(activity);
-        if (state == State.LOCAL_SCREEN_REQUIRED && !localScreenOffered) offerLocalScreen(activity);
+        localProtected = LOCAL_PROTECTED.equals(activity.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE)
+                .getString(LOCAL_CATEGORY, ""));
+        if (state == State.LOCAL_SCREEN_REQUIRED && !localScreenOffered && !foregroundEntry) offerLocalScreen(activity);
         if (foregroundEntry) {
             recoveryBatchUsed = false;
             refresh(activity);
+            if (state == State.LOCAL_SCREEN_REQUIRED && !localScreenOffered && !inFlight) offerLocalScreen(activity);
         } else if (technicalFailure && !inFlight && retry == null
                 && lastFinished != 0 && SystemClock.elapsedRealtime() - lastFinished >= RECOVERY_DELAY_MS) {
             scheduleRecovery();
@@ -104,12 +124,18 @@ public final class AgeProtectionManager {
         return activity != null && !activity.isFinishing() && !activity.isDestroyed() ? activity : null;
     }
 
-    public static void refresh(Activity activity) {
+    public static void refresh(Activity activity) { refresh(activity, false); }
+
+    private static void refresh(Activity activity, boolean userInitiated) {
         if (inFlight || localScreen != null || activity.isFinishing() || activity.isDestroyed()) return;
         // Reuse a recent definitive result; do not throttle unresolved checks on a new foreground entry.
-        if (lastFinished != 0 && !technicalFailure && state != State.VERIFICATION_REQUIRED
+        if (!userInitiated && lastFinished != 0 && !technicalFailure && state != State.VERIFICATION_REQUIRED
                 && SystemClock.elapsedRealtime() - lastFinished < 30_000L) return;
         cancelRetry();
+        if (userInitiated) {
+            optionalAccessDeclined = false;
+            recoveryBatchUsed = false;
+        }
         attempts = 0;
         if (!canReuseNonMandatory()) {
             if (allowsPurchaseRequests()) updateState(State.CHECKING);
@@ -132,64 +158,99 @@ public final class AgeProtectionManager {
                 .addOnSuccessListener(result -> {
                     if (!current(request)) return;
                     if (result.features() == null) { handleFailure(request, null, activity); return; }
-                    if (!result.features().contains(ApplicableAgeFeature.MANDATORY_SHARING)) {
+                    boolean mandatory = result.features().contains(ApplicableAgeFeature.MANDATORY_SHARING);
+                    if (!mandatory) {
                         mandatorySeen = false;
                         lastNonMandatoryResult = SystemClock.elapsedRealtime();
-                        scheduleApplicabilityExpiry();
-                        // An empty feature set is not evidence of adulthood. In a mixed audience,
-                        // allow the existing ad system only after an independent neutral screen.
-                        State next = lastRestriction != null ? (lastRestriction == State.TEEN ? State.MINOR : lastRestriction)
-                                : localAdult ? State.NOT_REQUIRED : State.LOCAL_SCREEN_REQUIRED;
-                        finish(request, next, activity);
-                        Activity screenOwner = activeActivity();
-                        if (next == State.LOCAL_SCREEN_REQUIRED && screenOwner != null && !localScreenOffered) {
-                            offerLocalScreen(screenOwner);
+                        // An empty set says nothing about age. Prefer Google Play's consented
+                        // range. Only use an independent local screen when sharing is unavailable
+                        // by choice and the successful applicability check says it is not mandatory.
+                        if (optionalAccessDeclined && !officialResultActive && lastRestriction == null) {
+                            finishLocal(request, activity);
+                            return;
                         }
-                        return;
+                    } else {
+                        mandatorySeen = true;
+                        localModeAvailable = false;
+                        if (localScreen != null) localScreen.dismiss();
+                        lastNonMandatoryResult = 0;
+                        cancelApplicabilityExpiry();
+                        if (allowsPurchaseRequests()) updateState(State.CHECKING);
                     }
-                    // An explicit mandatory result immediately cancels the grace period.
-                    mandatorySeen = true;
-                    localAdult = false;
-                    if (localScreen != null) localScreen.dismiss();
-                    lastNonMandatoryResult = 0;
-                    cancelApplicabilityExpiry();
-                    if (allowsPurchaseRequests()) updateState(State.CHECKING);
                     Activity owner = activeActivity();
                     if (owner == null) { handleFailure(request, null, activity); return; }
-                    try {
-                        restartTimeout(request, owner, 60_000L);
-                        manager.requestAgeSignalsAccess(AgeSignalsAccessRequest.builder().setActivity(owner).build())
-                            .addOnSuccessListener(access -> {
-                                if (!current(request)) return;
-                                Integer status = access.ageSignalsStatus();
-                                if (status == null) { handleFailure(request, null, owner); return; }
-                                if (status == AgeSignalsStatus.VERIFICATION_REQUIRED) {
-                                    finish(request, State.VERIFICATION_REQUIRED, owner); return;
-                                }
-                                if (status != AgeSignalsStatus.SHARED) {
-                                    // A refusal or unspecified status is not a transport error. Do not prompt again automatically.
-                                    finish(request, State.UNKNOWN, owner); return;
-                                }
-                                try {
-                                    restartTimeout(request, owner, ATTEMPT_TIMEOUT_MS);
-                                    manager.checkAgeSignals(AgeSignalsRequest.builder().build())
-                                        .addOnSuccessListener(signal -> {
-                                            if (!current(request)) return;
-                                            Integer approval = signal.significantChangeStatus();
-                                            if (approval != null && (approval == SignificantChangeStatus.PENDING
-                                                    || approval == SignificantChangeStatus.DECLINED)) {
-                                                finish(request, State.APPROVAL_RESTRICTED, owner); return;
-                                            }
-                                            finish(request, classify(signal.ageLower(), signal.ageUpper()), owner);
-                                        })
-                                        .addOnFailureListener(error -> handleFailure(request, error, owner));
-                                } catch (RuntimeException error) { handleFailure(request, error, owner); }
-                            })
-                            .addOnFailureListener(error -> handleFailure(request, error, owner));
-                    } catch (RuntimeException error) { handleFailure(request, error, owner); }
+                    requestOfficialAge(manager, request, owner, mandatory);
                 })
                 .addOnFailureListener(error -> handleFailure(request, error, activity));
         } catch (RuntimeException error) { handleFailure(request, error, activity); }
+    }
+
+    private static void requestOfficialAge(AgeSignalsManager manager, int request,
+                                           Activity owner, boolean mandatory) {
+        localModeAvailable = false;
+        // A previously accepted local declaration does not override a new official response.
+        try {
+            restartTimeout(request, owner, 60_000L);
+            manager.requestAgeSignalsAccess(AgeSignalsAccessRequest.builder().setActivity(owner).build())
+                    .addOnSuccessListener(access -> {
+                        if (!current(request)) return;
+                        Integer status = access.ageSignalsStatus();
+                        if (status == null) { handleFailure(request, null, owner); return; }
+                        if (status == AgeSignalsStatus.VERIFICATION_REQUIRED) {
+                            finishOfficial(request, State.VERIFICATION_REQUIRED, owner); return;
+                        }
+                        if (status == AgeSignalsStatus.NOT_SHARED && !mandatory) {
+                            optionalAccessDeclined = true;
+                            if (!officialResultActive && lastRestriction == null) finishLocal(request, owner);
+                            else finish(request, State.UNKNOWN, owner);
+                            return;
+                        }
+                        if (status != AgeSignalsStatus.SHARED) {
+                            finish(request, State.UNKNOWN, owner); return;
+                        }
+                        optionalAccessDeclined = false;
+                        officialResultActive = true;
+                        try {
+                            restartTimeout(request, owner, ATTEMPT_TIMEOUT_MS);
+                            manager.checkAgeSignals(AgeSignalsRequest.builder().build())
+                                    .addOnSuccessListener(signal -> {
+                                        if (!current(request)) return;
+                                        Integer approval = signal.significantChangeStatus();
+                                        if (approval != null && (approval == SignificantChangeStatus.PENDING
+                                                || approval == SignificantChangeStatus.DECLINED)) {
+                                            finishOfficial(request, State.APPROVAL_RESTRICTED, owner); return;
+                                        }
+                                        finishOfficial(request, classify(signal.ageLower(), signal.ageUpper()), owner);
+                                    })
+                                    .addOnFailureListener(error -> handleFailure(request, error, owner));
+                        } catch (RuntimeException error) { handleFailure(request, error, owner); }
+                    })
+                    .addOnFailureListener(error -> handleFailure(request, error, owner));
+        } catch (RuntimeException error) { handleFailure(request, error, owner); }
+    }
+
+    private static void finishOfficial(int request, State next, Activity activity) {
+        if (!current(request)) return;
+        officialResultActive = true;
+        localModeAvailable = false;
+        if (next == State.MINOR || next == State.TEEN || next == State.APPROVAL_RESTRICTED
+                || next == State.VERIFICATION_REQUIRED) lastRestriction = next;
+        if (next == State.ADULT) lastRestriction = null;
+        finish(request, next, activity);
+    }
+
+    private static void finishLocal(int request, Activity activity) {
+        if (!current(request) || mandatorySeen || officialResultActive || lastRestriction != null) return;
+        SharedPreferences prefs = activity.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
+        String category = prefs.getString(LOCAL_CATEGORY, "");
+        localAdult = LOCAL_ADULT.equals(category);
+        localProtected = LOCAL_PROTECTED.equals(category);
+        localModeAvailable = true;
+        State next = localProtected ? State.MINOR : localAdult ? State.NOT_REQUIRED : State.LOCAL_SCREEN_REQUIRED;
+        finish(request, next, activity);
+        scheduleApplicabilityExpiry();
+        Activity owner = activeActivity();
+        if (next == State.LOCAL_SCREEN_REQUIRED && owner != null && !localScreenOffered) offerLocalScreen(owner);
     }
 
     private static void restartTimeout(int request, Activity owner, long delay) {
@@ -199,7 +260,7 @@ public final class AgeProtectionManager {
     }
 
     private static boolean canReuseNonMandatory() {
-        return !mandatorySeen && localAdult && lastRestriction == null && lastNonMandatoryResult != 0
+        return !mandatorySeen && !officialResultActive && optionalAccessDeclined && localAdult && !localProtected && lastRestriction == null && lastNonMandatoryResult != 0
                 && SystemClock.elapsedRealtime() - lastNonMandatoryResult < APPLICABILITY_GRACE_MS;
     }
 
@@ -329,8 +390,6 @@ public final class AgeProtectionManager {
         cancelRetry();
         technicalFailure = false;
         lastFinished = SystemClock.elapsedRealtime();
-        if (next == State.MINOR || next == State.TEEN || next == State.APPROVAL_RESTRICTED || next == State.VERIFICATION_REQUIRED) lastRestriction = next;
-        if (next == State.ADULT) lastRestriction = null;
         if ((next == State.UNKNOWN || next == State.STORE_UNAVAILABLE) && lastRestriction != null) {
             // An old teen response must never authorize a fresh purchase after a failed check.
             next = lastRestriction == State.TEEN ? State.MINOR : lastRestriction;
@@ -350,68 +409,165 @@ public final class AgeProtectionManager {
     }
 
 
-    // No preselected age, adult checkbox, or indication that a particular answer
-    // unlocks monetization. Do not retain the entered date or share it with SDKs.
+    // Both automatic and profile entry use the app's real shared dialog factory.
+    private static boolean canEditLocal() {
+        return localModeAvailable && !mandatorySeen && !officialResultActive
+                && lastRestriction == null && !inFlight && !technicalFailure
+                && (state == State.LOCAL_SCREEN_REQUIRED || state == State.NOT_REQUIRED || state == State.MINOR);
+    }
+
     private static void offerLocalScreen(Activity activity) {
-        if (state != State.LOCAL_SCREEN_REQUIRED || mandatorySeen || lastRestriction != null
-                || inFlight || localScreen != null || activity.isFinishing() || activity.isDestroyed()) return;
-        localScreenOffered = true;
-        boolean en = "en".equals(activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getString("app_language", "ar"));
+        if (state == State.LOCAL_SCREEN_REQUIRED && canEditLocal()) showLocalScreen(activity, false);
+    }
+
+    /** Separate profile action. Manual declarations never override a Play restriction. */
+    public static void showManualAgeDialog(Activity activity) {
+        if (activity.isFinishing() || activity.isDestroyed() || localScreen != null) return;
+        if (canEditLocal()) {
+            showLocalScreen(activity, true);
+            return;
+        }
+        boolean en = isEnglish(activity);
+        LinearLayout content = verticalContainer(activity);
+        View retryButton = dialogButton(activity, content, en ? "Check with Google Play" : "التحقق عبر Google Play");
+        View closeButton = dialogButton(activity, content, en ? "Close" : "إغلاق");
+        String message = en
+                ? "Google Play age information takes priority. Manual entry cannot replace official verification."
+                : "تُعتمد معلومات العمر من Google Play أولاً. لا يحل الإدخال اليدوي محل التحقق الرسمي.";
+        Dialog dialog = DialogHelper.createBaseGlassDialog(activity, fitDialogContent(activity, content),
+                en ? "Age information" : "معلومات العمر", message);
+        trackDialog(activity, dialog);
+        retryButton.setOnClickListener(v -> { dialog.dismiss(); clearTrackedDialog(dialog); refresh(activity, true); });
+        closeButton.setOnClickListener(v -> dialog.dismiss());
+        dialog.show();
+    }
+
+    private static void showLocalScreen(Activity activity, boolean manual) {
+        if (!canEditLocal() || localScreen != null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!manual) localScreenOffered = true;
+        boolean en = isEnglish(activity);
+        LinearLayout container = verticalContainer(activity);
         LinearLayout fields = new LinearLayout(activity);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * activity.getResources().getDisplayMetrics().density);
-        fields.setPadding(pad, 0, pad, 0);
-        EditText day = dateField(activity, en ? "Day" : "اليوم");
-        EditText month = dateField(activity, en ? "Month" : "الشهر");
-        EditText year = dateField(activity, en ? "Year" : "السنة");
-        fields.addView(day); fields.addView(month); fields.addView(year);
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(en ? "Age information" : "معلومات العمر")
-                .setMessage(en ? "Enter your date of birth. The date is not saved or shared." : "أدخل تاريخ ميلادك. لن يُحفظ التاريخ أو يُشارك.")
-                .setView(fields)
-                .setNegativeButton(en ? "Later" : "لاحقاً", null)
-                .setPositiveButton(en ? "Continue" : "متابعة", null)
-                .create();
-        localScreen = dialog;
-        localScreenOwner = new WeakReference<>(activity);
+        fields.setOrientation(LinearLayout.HORIZONTAL);
+        fields.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        fields.setGravity(Gravity.CENTER);
+        int margin = dp(activity, 4);
+        EditText day = dateField(activity, en ? "Day" : "اليوم", 2);
+        EditText month = dateField(activity, en ? "Month" : "الشهر", 2);
+        EditText year = dateField(activity, en ? "Year" : "السنة", 4);
+        for (EditText field : new EditText[]{day, month, year}) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(activity, 40), 1f);
+            params.setMargins(margin, 0, margin, dp(activity, 12));
+            fields.addView(field, params);
+        }
+        container.addView(fields, new LinearLayout.LayoutParams(-1, -2));
+        View save = dialogButton(activity, container, manual ? (en ? "Save" : "حفظ") : (en ? "Continue" : "متابعة"));
+        View close = dialogButton(activity, container, manual ? (en ? "Cancel" : "إلغاء") : (en ? "Later" : "لاحقاً"));
+        Dialog dialog = DialogHelper.createBaseGlassDialog(activity, fitDialogContent(activity, container),
+                en ? "Age information" : "معلومات العمر",
+                en ? "Enter your date of birth. Only the age category is saved on this device."
+                        : "أدخل تاريخ ميلادك. تُحفظ الفئة العمرية فقط على هذا الجهاز.");
+        trackDialog(activity, dialog);
         dialog.setOnDismissListener(ignored -> {
             day.setText(""); month.setText(""); year.setText("");
-            if (localScreen == dialog) { localScreen = null; localScreenOwner.clear(); }
+            clearTrackedDialog(dialog);
         });
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (state != State.LOCAL_SCREEN_REQUIRED || mandatorySeen || lastRestriction != null || inFlight) {
-                dialog.dismiss(); return;
-            }
+        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        close.setOnClickListener(v -> dialog.dismiss());
+        save.setOnClickListener(v -> {
+            if (!canEditLocal()) { dialog.dismiss(); return; }
             try {
                 int y = Integer.parseInt(year.getText().toString().trim());
                 int m = Integer.parseInt(month.getText().toString().trim());
                 int d = Integer.parseInt(day.getText().toString().trim());
                 int age = ageOnDate(y, m, d, Calendar.getInstance());
                 if (age < 0) throw new IllegalArgumentException();
-                if (age < 18) {
-                    localAdult = false;
-                    lastRestriction = State.MINOR;
-                    updateState(State.MINOR);
-                } else {
-                    localAdult = true;
-                    // The successful Play applicability response is still required.
-                    updateState(State.NOT_REQUIRED);
-                    scheduleApplicabilityExpiry();
+                // Once a user has declared a protected age, manual re-entry cannot remove
+                // that protection. Corrections that reduce protection require independent verification.
+                if (!allowsLocalCorrection(localProtected, age)) {
+                    Toast.makeText(activity, en ? "This correction requires independent age verification."
+                            : "يتطلب هذا التصحيح تحققاً مستقلاً من العمر.", Toast.LENGTH_LONG).show();
+                    dialog.dismiss();
+                    clearTrackedDialog(dialog);
+                    refresh(activity, true);
+                    return;
                 }
+                localAdult = age >= 18;
+                localProtected = !localAdult;
+                activity.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE).edit()
+                        .putString(LOCAL_CATEGORY, localAdult ? LOCAL_ADULT : LOCAL_PROTECTED).apply();
+                updateState(localAdult ? State.NOT_REQUIRED : State.MINOR);
+                scheduleApplicabilityExpiry();
                 dialog.dismiss();
             } catch (IllegalArgumentException error) {
                 Toast.makeText(activity, en ? "Enter a valid date." : "أدخل تاريخاً صحيحاً.", Toast.LENGTH_SHORT).show();
             }
         });
+        container.setFocusableInTouchMode(true);
+        container.requestFocus();
+        dialog.show();
     }
 
-    private static EditText dateField(Activity activity, String hint) {
+    private static boolean isEnglish(Context context) {
+        return "en".equals(context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+                .getString("app_language", "ar"));
+    }
+    private static int dp(Context context, int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+    private static LinearLayout verticalContainer(Activity activity) {
+        LinearLayout container = new LinearLayout(activity);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setGravity(Gravity.CENTER_HORIZONTAL);
+        container.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        return container;
+    }
+    // Keep the shared window and buttons unchanged. On short displays, scroll only
+    // the age-specific controls so the confirm and cancel actions remain reachable.
+    private static View fitDialogContent(Activity activity, LinearLayout content) {
+        int screenHeight = activity.getResources().getConfiguration().screenHeightDp;
+        if (screenHeight <= 0 || screenHeight >= 410) return content;
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(activity, Math.max(82, screenHeight - 175))));
+        scroll.setFillViewport(false);
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        return scroll;
+    }
+    static boolean allowsLocalCorrection(boolean previouslyProtected, int age) {
+        return age >= 0 && (!previouslyProtected || age < 18);
+    }
+    private static View dialogButton(Activity activity, LinearLayout container, String label) {
+        View button = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, container, false);
+        TextView text = button.findViewById(R.id.tvButtonText);
+        text.setText(label);
+        button.setClickable(true);
+        button.setFocusable(true);
+        container.addView(button);
+        return button;
+    }
+    private static void trackDialog(Activity activity, Dialog dialog) {
+        localScreen = dialog;
+        localScreenOwner = new WeakReference<>(activity);
+        dialog.setOnDismissListener(ignored -> clearTrackedDialog(dialog));
+    }
+    private static void clearTrackedDialog(Dialog dialog) {
+        if (localScreen == dialog) { localScreen = null; localScreenOwner.clear(); }
+    }
+    private static EditText dateField(Activity activity, String hint, int length) {
         EditText input = new EditText(activity);
         input.setHint(hint);
+        input.setContentDescription(hint);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setSingleLine(true);
         input.setSaveEnabled(false);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(length)});
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(0xBBFFFFFF);
+        input.setTextSize(14);
+        input.setGravity(Gravity.CENTER);
+        input.setBackgroundResource(R.drawable.bg_input_field);
+        input.setPadding(dp(activity, 6), 0, dp(activity, 6), 0);
         return input;
     }
 

@@ -50,8 +50,8 @@ public class DialogHelper {
 
     public static ImageView dialogProfileImageView = null;
 
-    // دالة داخلية خاصة لبناء القاعدة الزجاجية المضيئة الموحدة لكل النوافذ
-    private static Dialog createBaseGlassDialog(Context context, View customView, String title, String description) {
+    // دالة داخلية لبناء القاعدة الزجاجية المضيئة الموحدة لكل النوافذ
+    static Dialog createBaseGlassDialog(Context context, View customView, String title, String description) {
         final Dialog dialog = new Dialog(context, android.R.style.Theme_Translucent_NoTitleBar);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         

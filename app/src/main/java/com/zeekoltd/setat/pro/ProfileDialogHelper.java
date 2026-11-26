@@ -106,6 +106,10 @@ public class ProfileDialogHelper {
         View btnAbout = dialog.findViewById(R.id.dialogBtnAbout);
         TextView tvAbout = dialog.findViewById(R.id.dialogTvAbout);
         
+        View btnRateApp = dialog.findViewById(R.id.dialogBtnRateApp);
+        TextView tvRateApp = dialog.findViewById(R.id.dialogTvRateApp);
+        View btnAgeInfo = dialog.findViewById(R.id.dialogBtnAgeInfo);
+        TextView tvAgeInfo = dialog.findViewById(R.id.dialogTvAgeInfo);
         View btnLogout = dialog.findViewById(R.id.dialogBtnLogout);
         TextView tvLogout = dialog.findViewById(R.id.dialogTvLogout);
         View btnAdPrivacy = dialog.findViewById(R.id.dialogBtnAdPrivacy);
@@ -127,6 +131,8 @@ public class ProfileDialogHelper {
         if (tvWebsite != null) tvWebsite.setText(activity.tr("الموقع", "Website"));
         tvPrivacy.setText(activity.tr("الخصوصية", "Privacy"));
         tvAbout.setText(activity.tr("حول التطبيق", "About"));
+        tvRateApp.setText(activity.tr("تقييم التطبيق", "Rate app"));
+        tvAgeInfo.setText(activity.tr("تحديد العمر", "Age information"));
         tvLogout.setText(activity.tr("تسجيل الخروج", "Logout"));
         if (tvAdPrivacy != null) tvAdPrivacy.setText(activity.tr("سياسة خصوصية الإعلانات", "Ads privacy policy"));
         tvDeleteAccount.setText(activity.tr("حذف الحساب نهائياً", "Delete Account Permanently"));
@@ -142,6 +148,26 @@ public class ProfileDialogHelper {
         }
 
         btnBack.setOnClickListener(v -> dialog.dismiss());
+        btnAgeInfo.setOnClickListener(v -> {
+            dialog.dismiss();
+            AgeProtectionManager.showManualAgeDialog(activity);
+        });
+        btnRateApp.setOnClickListener(v -> {
+            String pkg = activity.getPackageName();
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse("market://details?id=" + pkg));
+                intent.setPackage("com.android.vending");
+                activity.startActivity(intent);
+            } catch (RuntimeException unavailable) {
+                try {
+                    activity.startActivity(new Intent(Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://play.google.com/store/apps/details?id=" + pkg)));
+                } catch (RuntimeException noBrowser) {
+                    Toast.makeText(activity, activity.tr("تعذر فتح متجر Google Play", "Unable to open Google Play"), Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
 
         FirebaseUser user = activity.mAuth.getCurrentUser();
         if (user != null) {
