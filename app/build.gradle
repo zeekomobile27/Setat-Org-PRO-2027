@@ -19,8 +19,9 @@ android {
         // Keep API 24 as requested.
         minSdk 24
         targetSdk 37
-        versionCode 27
+        versionCode 26
         versionName "2027.pro"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
             cmake {
                 cppFlags "-std=c++17"
@@ -33,8 +34,8 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            // Enable resource shrinking now that Mintegral is removed.
-            // App audio/dynamic resources remain protected by the existing res/raw/keep.xml files.
+            // Keep resource shrinking enabled. Mintegral's dynamically looked-up
+            // resources are narrowly protected by res/raw/keep_mintegral.xml.
             shrinkResources true
 
             proguardFiles getDefaultProguardFile(
@@ -86,9 +87,8 @@ dependencies {
     implementation 'com.vanniktech:emoji-google:0.24.1'
     implementation 'nl.dionsegijn:konfetti-xml:2.2.0'
 
-    // Yandex Mobile Ads core plus only the seven requested demand sources:
-    // Google AdMob, Unity Ads, InMobi, Yandex Ads, Pangle, BIGO Ads, AppLovin.
-    // Yandex Mobile Ads
+    // Yandex Mobile Ads core and five selected adapters: Google AdMob,
+    // Unity Ads, InMobi, Pangle, and Mintegral (plus Yandex demand).
     implementation 'com.yandex.android:mobileads:8.7.0'
 
 // Mediation adapters
@@ -96,8 +96,7 @@ dependencies {
     implementation 'com.yandex.ads.mediation:mobileads-unityads:4.20.0.2'
     implementation 'com.yandex.ads.mediation:mobileads-inmobi:11.4.1.2'
     implementation 'com.yandex.ads.mediation:mobileads-pangle:8.3.0.4.0'
-    implementation 'com.yandex.ads.mediation:mobileads-bigoads:6.2.0.0'
-    implementation 'com.yandex.ads.mediation:mobileads-applovin:13.6.4.0'
+    implementation 'com.yandex.ads.mediation:mobileads-mintegral:17.1.81.2'
 
 // AppMetrica Analytics
     implementation 'io.appmetrica.analytics:analytics:8.6.0'
@@ -134,4 +133,8 @@ dependencies {
 
     // Required by billing:9.2.0 through core library desugaring.
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:core:1.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
 }
