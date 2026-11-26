@@ -217,6 +217,11 @@
             android:name="com.google.firebase.messaging.default_notification_color"
             android:resource="@android:color/holo_blue_bright" />
 
+        <!-- The age and subscription gates must run before manual ad initialization. -->
+        <meta-data android:name="com.yandex.mobile.ads.AUTOMATIC_SDK_INITIALIZATION"
+            android:value="false" />
+        <meta-data android:name="firebase_analytics_collection_enabled"
+            android:value="false" />
         <!-- Required Google App ID for AdMob as a Yandex mediation adapter. -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
