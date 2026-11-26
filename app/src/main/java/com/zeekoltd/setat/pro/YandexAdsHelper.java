@@ -107,7 +107,7 @@ public class YandexAdsHelper {
                 // Recover the existing banner slot when the age check resolves after a temporary failure.
                 initialize(() -> {
                     if (instance != this || getActivity() != owner || !isActivityValid()
-                            || commercialAdsBlocked() || mBannerAdView != null) return;
+                            || commercialAdsBlocked() || this.mBannerAdView != null) return;
                     FrameLayout container = owner.findViewById(R.id.adBannerContainer);
                     if (container != null && container.getChildCount() > 0
                             && container.getChildAt(0) instanceof ImageView) {
