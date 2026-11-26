@@ -4,12 +4,16 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.content.res.Configuration;
 import android.text.InputFilter;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.TextView;
+import android.widget.FrameLayout;
+import android.view.ViewGroup;
 import android.widget.ScrollView;
 import android.text.InputType;
 import android.widget.EditText;
@@ -73,7 +77,6 @@ public final class AgeProtectionManager {
     private static boolean localModeAvailable;
     private static boolean optionalAccessDeclined;
     private static boolean officialResultActive;
-    private static boolean localScreenOffered;
     private static Dialog localScreen;
     private static WeakReference<Activity> localScreenOwner = new WeakReference<>(null);
 
@@ -96,16 +99,27 @@ public final class AgeProtectionManager {
         if (isChecking()) settled.add(action); else action.run();
     }
 
-    // Track the current screen, without starting a new query on each internal transition.
+    // Do not request age access or render a dialog over onboarding. The first
+    // eligible screen must start the check even if Application consumed the
+    // foreground event on the language / connection screen.
+    private static boolean isAgeUiReady(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()
+                || activity instanceof SplashsctivityActivity
+                || activity instanceof LanguageActivity
+                || activity instanceof MainactivityActivity) return false;
+        SharedPreferences prefs = activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE);
+        return prefs.getBoolean("language_selected", false)
+                && prefs.getBoolean("privacy_accepted", false);
+    }
+
     public static void onActivityResumed(Activity activity, boolean foregroundEntry) {
+        if (!isAgeUiReady(activity)) return;
         resumedActivity = new WeakReference<>(activity);
         localProtected = LOCAL_PROTECTED.equals(activity.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE)
                 .getString(LOCAL_CATEGORY, ""));
-        if (state == State.LOCAL_SCREEN_REQUIRED && !localScreenOffered && !foregroundEntry) offerLocalScreen(activity);
-        if (foregroundEntry) {
+        if (foregroundEntry || (lastFinished == 0 && !inFlight && retry == null)) {
             recoveryBatchUsed = false;
             refresh(activity);
-            if (state == State.LOCAL_SCREEN_REQUIRED && !localScreenOffered && !inFlight) offerLocalScreen(activity);
         } else if (technicalFailure && !inFlight && retry == null
                 && lastFinished != 0 && SystemClock.elapsedRealtime() - lastFinished >= RECOVERY_DELAY_MS) {
             scheduleRecovery();
@@ -121,13 +135,13 @@ public final class AgeProtectionManager {
 
     private static Activity activeActivity() {
         Activity activity = resumedActivity.get();
-        return activity != null && !activity.isFinishing() && !activity.isDestroyed() ? activity : null;
+        return isAgeUiReady(activity) ? activity : null;
     }
 
     public static void refresh(Activity activity) { refresh(activity, false); }
 
     private static void refresh(Activity activity, boolean userInitiated) {
-        if (inFlight || localScreen != null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (inFlight || localScreen != null || !isAgeUiReady(activity)) return;
         // Reuse a recent definitive result; do not throttle unresolved checks on a new foreground entry.
         if (!userInitiated && lastFinished != 0 && !technicalFailure && state != State.VERIFICATION_REQUIRED
                 && SystemClock.elapsedRealtime() - lastFinished < 30_000L) return;
@@ -146,7 +160,7 @@ public final class AgeProtectionManager {
     }
 
     private static void startAttempt(Activity activity) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!isAgeUiReady(activity)) return;
         inFlight = true;
         attempts++;
         final int request = ++generation;
@@ -249,8 +263,8 @@ public final class AgeProtectionManager {
         State next = localProtected ? State.MINOR : localAdult ? State.NOT_REQUIRED : State.LOCAL_SCREEN_REQUIRED;
         finish(request, next, activity);
         scheduleApplicabilityExpiry();
-        Activity owner = activeActivity();
-        if (next == State.LOCAL_SCREEN_REQUIRED && owner != null && !localScreenOffered) offerLocalScreen(owner);
+        // No automatic local date prompt at startup. An unresolved age stays
+        // protected until a user requests a gated feature or uses the profile button.
     }
 
     private static void restartTimeout(int request, Activity owner, long delay) {
@@ -402,7 +416,7 @@ public final class AgeProtectionManager {
                 android.util.Log.w("AgeProtection", "Deferred action failed", error);
             }
         }
-        if (next == State.VERIFICATION_REQUIRED && !verificationNoticeShown && !activity.isFinishing() && !activity.isDestroyed()) {
+        if (next == State.VERIFICATION_REQUIRED && !verificationNoticeShown && isAgeUiReady(activity)) {
             verificationNoticeShown = true;
             showRestriction(activity);
         }
@@ -417,12 +431,12 @@ public final class AgeProtectionManager {
     }
 
     private static void offerLocalScreen(Activity activity) {
-        if (state == State.LOCAL_SCREEN_REQUIRED && canEditLocal()) showLocalScreen(activity, false);
+        if (isAgeUiReady(activity) && state == State.LOCAL_SCREEN_REQUIRED && canEditLocal()) showLocalScreen(activity, false);
     }
 
     /** Separate profile action. Manual declarations never override a Play restriction. */
     public static void showManualAgeDialog(Activity activity) {
-        if (activity.isFinishing() || activity.isDestroyed() || localScreen != null) return;
+        if (!isAgeUiReady(activity) || localScreen != null) return;
         if (canEditLocal()) {
             showLocalScreen(activity, true);
             return;
@@ -434,7 +448,7 @@ public final class AgeProtectionManager {
         String message = en
                 ? "Google Play age information takes priority. Manual entry cannot replace official verification."
                 : "تُعتمد معلومات العمر من Google Play أولاً. لا يحل الإدخال اليدوي محل التحقق الرسمي.";
-        Dialog dialog = DialogHelper.createBaseGlassDialog(activity, fitDialogContent(activity, content),
+        Dialog dialog = createAgeDialog(activity, content,
                 en ? "Age information" : "معلومات العمر", message);
         trackDialog(activity, dialog);
         retryButton.setOnClickListener(v -> { dialog.dismiss(); clearTrackedDialog(dialog); refresh(activity, true); });
@@ -443,27 +457,36 @@ public final class AgeProtectionManager {
     }
 
     private static void showLocalScreen(Activity activity, boolean manual) {
-        if (!canEditLocal() || localScreen != null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (!manual) localScreenOffered = true;
+        if (!canEditLocal() || localScreen != null || !isAgeUiReady(activity)) return;
         boolean en = isEnglish(activity);
         LinearLayout container = verticalContainer(activity);
         LinearLayout fields = new LinearLayout(activity);
         fields.setOrientation(LinearLayout.HORIZONTAL);
+        fields.setBaselineAligned(false);
         fields.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         fields.setGravity(Gravity.CENTER);
+        fields.setClipChildren(false);
+        fields.setClipToPadding(false);
         int margin = dp(activity, 4);
         EditText day = dateField(activity, en ? "Day" : "اليوم", 2);
         EditText month = dateField(activity, en ? "Month" : "الشهر", 2);
         EditText year = dateField(activity, en ? "Year" : "السنة", 4);
         for (EditText field : new EditText[]{day, month, year}) {
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(activity, 40), 1f);
-            params.setMargins(margin, 0, margin, dp(activity, 12));
-            fields.addView(field, params);
+            // Draw the shared input background on a separate fixed-height frame.
+            // EditText scroll / baseline clipping cannot cut the rounded stroke.
+            FrameLayout frame = new FrameLayout(activity);
+            frame.setBackgroundResource(R.drawable.bg_input_field);
+            frame.setClipChildren(false);
+            frame.setClipToPadding(false);
+            frame.addView(field, new FrameLayout.LayoutParams(-1, -1));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(activity, 52), 1f);
+            params.setMargins(margin, dp(activity, 4), margin, dp(activity, 12));
+            fields.addView(frame, params);
         }
         container.addView(fields, new LinearLayout.LayoutParams(-1, -2));
         View save = dialogButton(activity, container, manual ? (en ? "Save" : "حفظ") : (en ? "Continue" : "متابعة"));
         View close = dialogButton(activity, container, manual ? (en ? "Cancel" : "إلغاء") : (en ? "Later" : "لاحقاً"));
-        Dialog dialog = DialogHelper.createBaseGlassDialog(activity, fitDialogContent(activity, container),
+        Dialog dialog = createAgeDialog(activity, container,
                 en ? "Age information" : "معلومات العمر",
                 en ? "Enter your date of birth. Only the age category is saved on this device."
                         : "أدخل تاريخ ميلادك. تُحفظ الفئة العمرية فقط على هذا الجهاز.");
@@ -473,7 +496,7 @@ public final class AgeProtectionManager {
             clearTrackedDialog(dialog);
         });
         if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         close.setOnClickListener(v -> dialog.dismiss());
         save.setOnClickListener(v -> {
             if (!canEditLocal()) { dialog.dismiss(); return; }
@@ -523,16 +546,104 @@ public final class AgeProtectionManager {
         container.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return container;
     }
-    // Keep the shared window and buttons unchanged. On short displays, scroll only
-    // the age-specific controls so the confirm and cancel actions remain reachable.
-    private static View fitDialogContent(Activity activity, LinearLayout content) {
-        int screenHeight = activity.getResources().getConfiguration().screenHeightDp;
-        if (screenHeight <= 0 || screenHeight >= 410) return content;
-        ScrollView scroll = new ScrollView(activity);
-        scroll.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(activity, Math.max(82, screenHeight - 175))));
+    // Reuse the real shared dialog, including its title, description, background,
+    // moving border and buttons. Limit the *whole* age content to the visible
+    // viewport; unlike a controls-only ScrollView this also works in landscape
+    // and with the numeric keyboard open. No other dialogs are modified.
+    private static Dialog createAgeDialog(Activity activity, LinearLayout content,
+                                          String title, String description) {
+        Dialog dialog = DialogHelper.createBaseGlassDialog(activity, content, title, description);
+        View root = dialog.findViewById(R.id.dialogRootView);
+        LinearLayout wrapper = dialog.findViewById(R.id.mainContentWrapper);
+        View backdrop = dialog.findViewById(R.id.blurCenterWindow);
+        View border = dialog.findViewById(R.id.centerMovingBorder);
+        if (root == null || wrapper == null || backdrop == null || border == null) return dialog;
+
+        TextView titleView = wrapper.findViewById(R.id.tvDialogTitle);
+        TextView descView = wrapper.findViewById(R.id.tvDialogDescription);
+        LinearLayout dynamic = wrapper.findViewById(R.id.dialogDynamicContainer);
+        if (titleView == null || descView == null || dynamic == null
+                || titleView.getParent() != wrapper || descView.getParent() != wrapper
+                || dynamic.getParent() != wrapper) return dialog;
+
+        // Keep the original shared title/description and controls, but give the
+        // header and the body their own non-overlapping, wrap-content rows.
+        // Fresh layout params prevent old margins/weights from affecting the rows.
+        wrapper.removeView(titleView);
+        wrapper.removeView(descView);
+        wrapper.removeView(dynamic);
+        LinearLayout inner = verticalContainer(activity);
+        LinearLayout header = verticalContainer(activity);
+        header.setBaselineAligned(false);
+        header.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+        header.addView(descView, new LinearLayout.LayoutParams(-1, -2));
+        inner.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(-1, -2);
+        inner.addView(dynamic, bodyParams);
+
+        AgeScrollView scroll = new AgeScrollView(activity);
         scroll.setFillViewport(false);
-        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        return scroll;
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.setClipToPadding(true);
+        scroll.addView(inner, new ScrollView.LayoutParams(-1, -2));
+        wrapper.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        Runnable resize = () -> {
+            Configuration config = activity.getResources().getConfiguration();
+            boolean compact = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
+            int screenWidth = root.getWidth() > 0 ? root.getWidth()
+                    : dp(activity, Math.max(1, config.screenWidthDp));
+            int screenHeight = root.getHeight() > 0 ? root.getHeight()
+                    : dp(activity, Math.max(1, config.screenHeightDp));
+            Rect visible = new Rect();
+            root.getWindowVisibleDisplayFrame(visible);
+            if (visible.height() > 0) screenHeight = Math.min(screenHeight, visible.height());
+            int width = Math.max(1, Math.min(dp(activity, compact ? 380 : 320),
+                    screenWidth - dp(activity, 24)));
+            setAgeWidth(wrapper, width);
+            setAgeWidth(backdrop, width);
+            setAgeWidth(border, width);
+            int top = dp(activity, compact ? 12 : 24);
+            int bottom = dp(activity, compact ? 8 : 15);
+            int sides = dp(activity, 20);
+            if (wrapper.getPaddingTop() != top || wrapper.getPaddingBottom() != bottom
+                    || wrapper.getPaddingLeft() != sides || wrapper.getPaddingRight() != sides) {
+                wrapper.setPadding(sides, top, sides, bottom);
+            }
+            setAgeBottomMargin(titleView, dp(activity, compact ? 8 : 15));
+            // A measured gap after the whole header (including its text shadow)
+            // keeps it clear of the first input row even with wrapped Arabic text.
+            setAgeBottomMargin(header, dp(activity, compact ? 16 : 24));
+            scroll.setHeightLimit(Math.max(1, screenHeight - top - bottom - dp(activity, 24)));
+        };
+        resize.run();
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> resize.run());
+        root.getViewTreeObserver().addOnGlobalLayoutListener(resize::run);
+        return dialog;
+    }
+
+    private static void setAgeWidth(View view, int width) {
+        ViewGroup.LayoutParams params = view.getLayoutParams();
+        if (params.width != width) { params.width = width; view.setLayoutParams(params); }
+    }
+
+    private static void setAgeBottomMargin(View view, int margin) {
+        if (view == null || !(view.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) view.getLayoutParams();
+        if (params.bottomMargin != margin) { params.bottomMargin = margin; view.setLayoutParams(params); }
+    }
+
+    private static final class AgeScrollView extends ScrollView {
+        private int heightLimit = Integer.MAX_VALUE;
+        AgeScrollView(Context context) { super(context); }
+        void setHeightLimit(int limit) {
+            if (heightLimit != limit) { heightLimit = limit; requestLayout(); }
+        }
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int mode = View.MeasureSpec.getMode(heightSpec);
+            int size = mode == View.MeasureSpec.UNSPECIFIED ? heightLimit
+                    : Math.min(heightLimit, View.MeasureSpec.getSize(heightSpec));
+            super.onMeasure(widthSpec, View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.AT_MOST));
+        }
     }
     static boolean allowsLocalCorrection(boolean previouslyProtected, int age) {
         return age >= 0 && (!previouslyProtected || age < 18);
@@ -566,8 +677,9 @@ public final class AgeProtectionManager {
         input.setHintTextColor(0xBBFFFFFF);
         input.setTextSize(14);
         input.setGravity(Gravity.CENTER);
-        input.setBackgroundResource(R.drawable.bg_input_field);
-        input.setPadding(dp(activity, 6), 0, dp(activity, 6), 0);
+        input.setBackground(null);
+        input.setIncludeFontPadding(true);
+        input.setPadding(dp(activity, 6), dp(activity, 5), dp(activity, 6), dp(activity, 5));
         return input;
     }
 
