@@ -1,6 +1,11 @@
 package com.zeekoltd.setat.pro;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import java.util.Calendar;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -24,7 +29,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
 
 /** Process-local safety policy. Never persist or transmit Play age data. All writes on main. */
 public final class AgeProtectionManager {
-    enum State { CHECKING, NOT_REQUIRED, ADULT, MINOR, UNKNOWN, VERIFICATION_REQUIRED, APPROVAL_RESTRICTED }
+    enum State { CHECKING, NOT_REQUIRED, ADULT, MINOR, UNKNOWN, LOCAL_SCREEN_REQUIRED, STORE_UNAVAILABLE, VERIFICATION_REQUIRED, APPROVAL_RESTRICTED }
     private static volatile State state = State.CHECKING;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArraySet<Runnable> listeners = new CopyOnWriteArraySet<>();
@@ -48,6 +53,13 @@ public final class AgeProtectionManager {
     private static long lastNonMandatoryResult;
     private static boolean mandatorySeen;
     private static Runnable applicabilityExpiry;
+    // Local, self-declared screening is distinct from Play-provided signals.
+    // It is never used after a failed applicability check or for mandatory sharing.
+    private static boolean localAdult;
+    private static boolean localScreenOffered;
+    private static AlertDialog localScreen;
+    private static WeakReference<Activity> localScreenOwner = new WeakReference<>(null);
+
 
     private AgeProtectionManager() { }
 
@@ -65,6 +77,7 @@ public final class AgeProtectionManager {
     // Track the current screen, without starting a new query on each internal transition.
     public static void onActivityResumed(Activity activity, boolean foregroundEntry) {
         resumedActivity = new WeakReference<>(activity);
+        if (state == State.LOCAL_SCREEN_REQUIRED && !localScreenOffered) offerLocalScreen(activity);
         if (foregroundEntry) {
             recoveryBatchUsed = false;
             refresh(activity);
@@ -76,6 +89,9 @@ public final class AgeProtectionManager {
 
     public static void onActivityPaused(Activity activity) {
         if (resumedActivity.get() == activity) resumedActivity.clear();
+        if (localScreenOwner.get() == activity && localScreen != null) {
+            localScreen.dismiss();
+        }
     }
 
     private static Activity activeActivity() {
@@ -84,7 +100,7 @@ public final class AgeProtectionManager {
     }
 
     public static void refresh(Activity activity) {
-        if (inFlight || activity.isFinishing() || activity.isDestroyed()) return;
+        if (inFlight || localScreen != null || activity.isFinishing() || activity.isDestroyed()) return;
         // Reuse a recent definitive result; do not throttle unresolved checks on a new foreground entry.
         if (lastFinished != 0 && !technicalFailure && state != State.VERIFICATION_REQUIRED
                 && SystemClock.elapsedRealtime() - lastFinished < 30_000L) return;
@@ -115,12 +131,21 @@ public final class AgeProtectionManager {
                         mandatorySeen = false;
                         lastNonMandatoryResult = SystemClock.elapsedRealtime();
                         scheduleApplicabilityExpiry();
-                        // No mandatory sharing is not proof of adulthood. Never override a known restriction.
-                        finish(request, lastRestriction != null ? lastRestriction : State.NOT_REQUIRED, activity);
+                        // An empty feature set is not evidence of adulthood. In a mixed audience,
+                        // allow the existing ad system only after an independent neutral screen.
+                        State next = lastRestriction != null ? lastRestriction
+                                : localAdult ? State.NOT_REQUIRED : State.LOCAL_SCREEN_REQUIRED;
+                        finish(request, next, activity);
+                        Activity screenOwner = activeActivity();
+                        if (next == State.LOCAL_SCREEN_REQUIRED && screenOwner != null && !localScreenOffered) {
+                            offerLocalScreen(screenOwner);
+                        }
                         return;
                     }
                     // An explicit mandatory result immediately cancels the grace period.
                     mandatorySeen = true;
+                    localAdult = false;
+                    if (localScreen != null) localScreen.dismiss();
                     lastNonMandatoryResult = 0;
                     cancelApplicabilityExpiry();
                     if (allowsCommercialFeatures()) updateState(State.CHECKING);
@@ -169,7 +194,7 @@ public final class AgeProtectionManager {
     }
 
     private static boolean canReuseNonMandatory() {
-        return !mandatorySeen && lastRestriction == null && lastNonMandatoryResult != 0
+        return !mandatorySeen && localAdult && lastRestriction == null && lastNonMandatoryResult != 0
                 && SystemClock.elapsedRealtime() - lastNonMandatoryResult < APPLICABILITY_GRACE_MS;
     }
 
@@ -239,7 +264,16 @@ public final class AgeProtectionManager {
         // Do not infer adulthood or non-mandatory sharing from an error. Preserve
         // only a recent successful non-mandatory result during a transient error.
         if (error instanceof AgeSignalsException) {
-            android.util.Log.w("AgeProtection", "Age API error code: " + ((AgeSignalsException) error).getErrorCode());
+            int code = ((AgeSignalsException) error).getErrorCode();
+            android.util.Log.w("AgeProtection", "Age API error code: " + code);
+            if (code == AgeSignalsErrorCode.APP_NOT_OWNED) {
+                // Installation provenance is not an age signal; never grant access from it.
+                lastNonMandatoryResult = 0;
+                cancelApplicabilityExpiry();
+                if (localScreen != null) localScreen.dismiss();
+                finish(request, State.STORE_UNAVAILABLE, activity);
+                return;
+            }
         } else {
             android.util.Log.w("AgeProtection", "Age API request did not complete");
         }
@@ -292,7 +326,7 @@ public final class AgeProtectionManager {
         lastFinished = SystemClock.elapsedRealtime();
         if (next == State.MINOR || next == State.APPROVAL_RESTRICTED || next == State.VERIFICATION_REQUIRED) lastRestriction = next;
         if (next == State.ADULT) lastRestriction = null;
-        if (next == State.UNKNOWN && lastRestriction != null) next = lastRestriction;
+        if ((next == State.UNKNOWN || next == State.STORE_UNAVAILABLE) && lastRestriction != null) next = lastRestriction;
         updateState(next);
         ArrayList<Runnable> actions = new ArrayList<>(settled);
         settled.clear();
@@ -307,11 +341,96 @@ public final class AgeProtectionManager {
         }
     }
 
+
+    // No preselected age, adult checkbox, or indication that a particular answer
+    // unlocks monetization. Do not retain the entered date or share it with SDKs.
+    private static void offerLocalScreen(Activity activity) {
+        if (state != State.LOCAL_SCREEN_REQUIRED || mandatorySeen || lastRestriction != null
+                || inFlight || localScreen != null || activity.isFinishing() || activity.isDestroyed()) return;
+        localScreenOffered = true;
+        boolean en = "en".equals(activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getString("app_language", "ar"));
+        LinearLayout fields = new LinearLayout(activity);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * activity.getResources().getDisplayMetrics().density);
+        fields.setPadding(pad, 0, pad, 0);
+        EditText day = dateField(activity, en ? "Day" : "اليوم");
+        EditText month = dateField(activity, en ? "Month" : "الشهر");
+        EditText year = dateField(activity, en ? "Year" : "السنة");
+        fields.addView(day); fields.addView(month); fields.addView(year);
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle(en ? "Age information" : "معلومات العمر")
+                .setMessage(en ? "Enter your date of birth. The date is not saved or shared." : "أدخل تاريخ ميلادك. لن يُحفظ التاريخ أو يُشارك.")
+                .setView(fields)
+                .setNegativeButton(en ? "Later" : "لاحقاً", null)
+                .setPositiveButton(en ? "Continue" : "متابعة", null)
+                .create();
+        localScreen = dialog;
+        localScreenOwner = new WeakReference<>(activity);
+        dialog.setOnDismissListener(ignored -> {
+            day.setText(""); month.setText(""); year.setText("");
+            if (localScreen == dialog) { localScreen = null; localScreenOwner.clear(); }
+        });
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (state != State.LOCAL_SCREEN_REQUIRED || mandatorySeen || lastRestriction != null || inFlight) {
+                dialog.dismiss(); return;
+            }
+            try {
+                int y = Integer.parseInt(year.getText().toString().trim());
+                int m = Integer.parseInt(month.getText().toString().trim());
+                int d = Integer.parseInt(day.getText().toString().trim());
+                int age = ageOnDate(y, m, d, Calendar.getInstance());
+                if (age < 0) throw new IllegalArgumentException();
+                if (age < 18) {
+                    localAdult = false;
+                    lastRestriction = State.MINOR;
+                    updateState(State.MINOR);
+                } else {
+                    localAdult = true;
+                    // The successful Play applicability response is still required.
+                    updateState(State.NOT_REQUIRED);
+                }
+                dialog.dismiss();
+            } catch (IllegalArgumentException error) {
+                Toast.makeText(activity, en ? "Enter a valid date." : "أدخل تاريخاً صحيحاً.", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private static EditText dateField(Activity activity, String hint) {
+        EditText input = new EditText(activity);
+        input.setHint(hint);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setSingleLine(true);
+        input.setSaveEnabled(false);
+        return input;
+    }
+
+    static int ageOnDate(int year, int month, int day, Calendar now) {
+        if (year < 1900 || year > now.get(Calendar.YEAR)) return -1;
+        Calendar birth = Calendar.getInstance();
+        birth.clear();
+        birth.setLenient(false);
+        birth.set(year, month - 1, day);
+        try { birth.getTimeInMillis(); } catch (IllegalArgumentException error) { return -1; }
+        if (birth.after(now)) return -1;
+        int age = now.get(Calendar.YEAR) - year;
+        if (now.get(Calendar.MONTH) + 1 < month ||
+                (now.get(Calendar.MONTH) + 1 == month && now.get(Calendar.DAY_OF_MONTH) < day)) age--;
+        return age;
+    }
+
     public static void showRestriction(Context context) {
         boolean en = "en".equals(context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getString("app_language", "ar"));
         String message;
         if (state == State.VERIFICATION_REQUIRED) message = en ? "Complete age verification in Google Play, then reopen the app." : "أكمل التحقق من العمر في Google Play ثم أعد فتح التطبيق.";
-        else if (state == State.CHECKING || state == State.UNKNOWN) message = en ? "Age information is unavailable. This feature is temporarily restricted." : "معلومات العمر غير متاحة. هذه الميزة مقيّدة مؤقتاً.";
+        else if (state == State.STORE_UNAVAILABLE) message = en ? "Google Play could not establish ownership of this installation. Age information is unavailable; use a supported installation to verify eligibility." : "لم يتمكن Google Play من التحقق من ملكية هذه النسخة. معلومات العمر غير متاحة؛ يلزم تثبيت مدعوم للتحقق من الأهلية.";
+        else if (state == State.LOCAL_SCREEN_REQUIRED) {
+            if (context instanceof Activity && activeActivity() == context && !inFlight) offerLocalScreen((Activity) context);
+            else Toast.makeText(context, en ? "Age information is needed to use this feature." : "يلزم تحديد الفئة العمرية لاستخدام هذه الميزة.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        else if (state == State.CHECKING || state == State.UNKNOWN) message = en ? "Age information is unavailable. Try again later." : "معلومات العمر غير متاحة حالياً. حاول مرة أخرى لاحقاً.";
         else message = en ? "This feature is restricted for age protection." : "هذه الميزة مقيّدة لحماية المستخدمين حسب العمر.";
         Toast.makeText(context, message, Toast.LENGTH_LONG).show();
     }
