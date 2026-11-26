@@ -65,6 +65,11 @@
         android:largeHeap="true"
         tools:targetApi="36">
 
+        <!-- Collection starts only after the app's privacy and age checks allow it. -->
+        <meta-data
+            android:name="firebase_analytics_collection_enabled"
+            android:value="false" />
+
         <!-- شاشة البداية (الوحيدة المسموح لها بالتصدير) -->
         <activity
             android:name=".SplashsctivityActivity"
