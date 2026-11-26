@@ -29,7 +29,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
 
 /** Process-local safety policy. Never persist or transmit Play age data. All writes on main. */
 public final class AgeProtectionManager {
-    enum State { CHECKING, NOT_REQUIRED, ADULT, MINOR, UNKNOWN, LOCAL_SCREEN_REQUIRED, STORE_UNAVAILABLE, VERIFICATION_REQUIRED, APPROVAL_RESTRICTED }
+    enum State { CHECKING, NOT_REQUIRED, ADULT, TEEN, MINOR, UNKNOWN, LOCAL_SCREEN_REQUIRED, STORE_UNAVAILABLE, VERIFICATION_REQUIRED, APPROVAL_RESTRICTED }
     private static volatile State state = State.CHECKING;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArraySet<Runnable> listeners = new CopyOnWriteArraySet<>();
@@ -66,6 +66,11 @@ public final class AgeProtectionManager {
     public static boolean allowsCommercialFeatures() {
         State current = state;
         return current == State.ADULT || current == State.NOT_REQUIRED;
+    }
+    // Purchases are a separate, user-initiated store operation. The store must
+    // still authorize the transaction; a teen signal is not parental consent.
+    public static boolean allowsPurchaseRequests() {
+        return allowsCommercialFeatures() || state == State.TEEN;
     }
     public static boolean isChecking() { return state == State.CHECKING; }
     public static void addListener(Runnable listener) { listeners.add(listener); }
@@ -107,7 +112,7 @@ public final class AgeProtectionManager {
         cancelRetry();
         attempts = 0;
         if (!canReuseNonMandatory()) {
-            if (allowsCommercialFeatures()) updateState(State.CHECKING);
+            if (allowsPurchaseRequests()) updateState(State.CHECKING);
         } else {
             scheduleApplicabilityExpiry();
         }
@@ -133,7 +138,7 @@ public final class AgeProtectionManager {
                         scheduleApplicabilityExpiry();
                         // An empty feature set is not evidence of adulthood. In a mixed audience,
                         // allow the existing ad system only after an independent neutral screen.
-                        State next = lastRestriction != null ? lastRestriction
+                        State next = lastRestriction != null ? (lastRestriction == State.TEEN ? State.MINOR : lastRestriction)
                                 : localAdult ? State.NOT_REQUIRED : State.LOCAL_SCREEN_REQUIRED;
                         finish(request, next, activity);
                         Activity screenOwner = activeActivity();
@@ -148,7 +153,7 @@ public final class AgeProtectionManager {
                     if (localScreen != null) localScreen.dismiss();
                     lastNonMandatoryResult = 0;
                     cancelApplicabilityExpiry();
-                    if (allowsCommercialFeatures()) updateState(State.CHECKING);
+                    if (allowsPurchaseRequests()) updateState(State.CHECKING);
                     Activity owner = activeActivity();
                     if (owner == null) { handleFailure(request, null, activity); return; }
                     try {
@@ -302,7 +307,7 @@ public final class AgeProtectionManager {
     static State classify(Integer lower, Integer upper) {
         if (lower == null || lower < 0 || lower > 18 || (upper != null && (upper < lower || upper > 18))) return State.UNKNOWN;
         if (lower >= 18) return State.ADULT;
-        if (upper != null && upper < 18) return State.MINOR;
+        if (upper != null && upper < 18) return lower >= 13 ? State.TEEN : State.MINOR;
         return State.UNKNOWN; // Custom ranges may cross the adult boundary.
     }
 
@@ -324,9 +329,12 @@ public final class AgeProtectionManager {
         cancelRetry();
         technicalFailure = false;
         lastFinished = SystemClock.elapsedRealtime();
-        if (next == State.MINOR || next == State.APPROVAL_RESTRICTED || next == State.VERIFICATION_REQUIRED) lastRestriction = next;
+        if (next == State.MINOR || next == State.TEEN || next == State.APPROVAL_RESTRICTED || next == State.VERIFICATION_REQUIRED) lastRestriction = next;
         if (next == State.ADULT) lastRestriction = null;
-        if ((next == State.UNKNOWN || next == State.STORE_UNAVAILABLE) && lastRestriction != null) next = lastRestriction;
+        if ((next == State.UNKNOWN || next == State.STORE_UNAVAILABLE) && lastRestriction != null) {
+            // An old teen response must never authorize a fresh purchase after a failed check.
+            next = lastRestriction == State.TEEN ? State.MINOR : lastRestriction;
+        }
         updateState(next);
         ArrayList<Runnable> actions = new ArrayList<>(settled);
         settled.clear();
@@ -389,6 +397,7 @@ public final class AgeProtectionManager {
                     localAdult = true;
                     // The successful Play applicability response is still required.
                     updateState(State.NOT_REQUIRED);
+                    scheduleApplicabilityExpiry();
                 }
                 dialog.dismiss();
             } catch (IllegalArgumentException error) {
@@ -430,7 +439,12 @@ public final class AgeProtectionManager {
             else Toast.makeText(context, en ? "Age information is needed to use this feature." : "يلزم تحديد الفئة العمرية لاستخدام هذه الميزة.", Toast.LENGTH_LONG).show();
             return;
         }
-        else if (state == State.CHECKING || state == State.UNKNOWN) message = en ? "Age information is unavailable. Try again later." : "معلومات العمر غير متاحة حالياً. حاول مرة أخرى لاحقاً.";
+        else if (state == State.CHECKING || state == State.UNKNOWN) {
+            message = en ? "Age information is unavailable. Please try again shortly." : "معلومات العمر غير متاحة حالياً. حاول مرة أخرى بعد قليل.";
+            if (state == State.UNKNOWN && technicalFailure && context instanceof Activity
+                    && activeActivity() == context && !inFlight) refresh((Activity) context);
+        }
+        else if (state == State.TEEN) message = en ? "This feature is not available for your age group." : "هذه الميزة غير متاحة لفئتك العمرية.";
         else message = en ? "This feature is restricted for age protection." : "هذه الميزة مقيّدة لحماية المستخدمين حسب العمر.";
         Toast.makeText(context, message, Toast.LENGTH_LONG).show();
     }

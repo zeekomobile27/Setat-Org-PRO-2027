@@ -229,7 +229,7 @@ public final class SubscriptionManager {
     public void purchaseSubscriptionPackage(@NonNull Activity activity, @NonNull Package pkg,
                                             @NonNull PurchaseResultListener callback) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
-        if (!AgeProtectionManager.allowsCommercialFeatures()) { callback.onUnavailable(); return; }
+        if (!AgeProtectionManager.allowsPurchaseRequests()) { callback.onUnavailable(); return; }
         ensureInitialized();
         if (!initialized) { callback.onUnavailable(); return; }
         Purchases.getSharedInstance().purchasePackage(activity, pkg, new PurchaseCallback() {

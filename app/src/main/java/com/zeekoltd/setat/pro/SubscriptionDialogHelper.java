@@ -26,6 +26,7 @@ import androidx.constraintlayout.widget.ConstraintLayout;
 
 import com.revenuecat.purchases.Package;
 import com.revenuecat.purchases.PurchasesError;
+import com.revenuecat.purchases.PurchasesErrorCode;
 
 public final class SubscriptionDialogHelper {
     private static final String PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions";
@@ -193,7 +194,7 @@ public final class SubscriptionDialogHelper {
                                       boolean changingPlan, @Nullable Package pkg,
                                       TextView selectedText, TextView otherText,
                                       ProgressBar selectedProgress) {
-        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+        if (!AgeProtectionManager.allowsPurchaseRequests()) {
             AgeProtectionManager.showRestriction(activity);
             return;
         }
@@ -229,9 +230,14 @@ public final class SubscriptionDialogHelper {
             }
             @Override public void onError(@NonNull PurchasesError error, boolean userCancelled) {
                 resetButtons();
-                if (!userCancelled) Toast.makeText(activity,
-                        en ? "Purchase could not be completed. Please try again."
-                                : "تعذر إكمال الشراء. حاول مرة أخرى.", Toast.LENGTH_LONG).show();
+                if (userCancelled) return;
+                if (error.getCode() == PurchasesErrorCode.PaymentPendingError) {
+                    Toast.makeText(activity, en ? "Payment or approval is pending. Access will be enabled after Google Play confirms the purchase."
+                            : "عملية الدفع أو الموافقة قيد الانتظار. سيتم تفعيل العضوية بعد تأكيد الشراء من Google Play.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                Toast.makeText(activity, en ? "Purchase could not be completed. Please try again."
+                        : "تعذر إكمال الشراء. حاول مرة أخرى.", Toast.LENGTH_LONG).show();
             }
             @Override public void onUnavailable() {
                 resetButtons();
