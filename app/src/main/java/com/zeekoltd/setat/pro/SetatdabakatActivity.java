@@ -895,7 +895,7 @@ public class SetatdabakatActivity extends AppCompatActivity {
             holder.btnDownloadSet.setOnClickListener(v -> {
                 if (exoPlayer != null && exoPlayer.isPlaying()) toggleAudioPlayback(position);
                 
-                yandexAdsHelper.showAdDialog(set.download_url, pendingUrl -> yandexAdsHelper.openDownloadUrl(pendingUrl));
+                yandexAdsHelper.showAdDialog(set.download_url, yandexAdsHelper::openDownloadUrl);
             });
 
             holder.btnPlayPause.setOnClickListener(v -> toggleAudioPlayback(position));

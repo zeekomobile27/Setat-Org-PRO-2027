@@ -3,6 +3,7 @@ package com.zeekoltd.setat.pro;
 import androidx.core.view.WindowInsetsCompat;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
@@ -709,9 +710,13 @@ public class OrgPianoActivity extends AppCompatActivity {
             yandexAdsHelper = YandexAdsHelper.getInstance(this);
             yandexAdsHelper.setCurrentLanguage(currentLang);
         }
-        yandexAdsHelper.showAdDialog(fileUrl, rewardedUrl -> {
-            downloadAndInstallSet(rewardedUrl, setName);
-            yandexAdsHelper.onRewardedInternalActionStarted();
+        YandexAdsHelper adsHelper = yandexAdsHelper;
+        adsHelper.showAdDialog(fileUrl, rewardedUrl -> {
+            Activity owner = adsHelper.getActivity();
+            if (owner instanceof OrgPianoActivity && !owner.isFinishing() && !owner.isDestroyed()) {
+                ((OrgPianoActivity) owner).downloadAndInstallSet(rewardedUrl, setName);
+                adsHelper.onRewardedInternalActionStarted();
+            }
         });
     }
 

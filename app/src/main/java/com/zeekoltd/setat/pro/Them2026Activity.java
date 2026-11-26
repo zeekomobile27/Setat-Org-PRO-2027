@@ -657,7 +657,7 @@ public class Them2026Activity extends AppCompatActivity {
             }
 
             holder.btnDownloadSet.setOnClickListener(v -> {
-                yandexAdsHelper.showAdDialog(theme.download_url, pendingUrl -> yandexAdsHelper.openDownloadUrl(pendingUrl));
+                yandexAdsHelper.showAdDialog(theme.download_url, yandexAdsHelper::openDownloadUrl);
             });
         }
 

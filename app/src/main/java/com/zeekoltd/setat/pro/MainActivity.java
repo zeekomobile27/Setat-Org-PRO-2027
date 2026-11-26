@@ -214,12 +214,12 @@ public class MainActivity extends AppCompatActivity {
         // Remote popups may contain promotional text or external links.
         if (AgeProtectionManager.isChecking()) {
             AgeProtectionManager.whenSettled(() -> {
-                if (!isFinishing() && !isDestroyed() && AgeProtectionManager.allowsCommercialFeatures())
+                if (!isFinishing() && !isDestroyed() && AgeProtectionManager.allowsAds())
                     showSmartDialogUi(title, message, actionType, actionValue, version);
             });
             return;
         }
-        if (!AgeProtectionManager.allowsCommercialFeatures()) return;
+        if (!AgeProtectionManager.allowsAds()) return;
         if (currentSmartDialog != null && currentSmartDialog.isShowing()) return; 
 
         final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
@@ -1304,7 +1304,7 @@ public class MainActivity extends AppCompatActivity {
     }
     
     public void showLoadingAndNavigate() {
-        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+        if (!AgeProtectionManager.allowsChats()) {
             AgeProtectionManager.showRestriction(this);
             return;
         }
@@ -1316,7 +1316,7 @@ public class MainActivity extends AppCompatActivity {
         final Dialog loadingDialog = DialogHelper.showLoadingDialog(this, currentLang, tr("جاري تهيئة المحادثة...", "Initializing chat..."));
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             if (loadingDialog != null && loadingDialog.isShowing()) loadingDialog.dismiss();
-            if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
+            if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
             String uid = user.getUid();
             if (DEV_UID.equals(uid)) navigateWithoutAd(AdminChatsListActivity.class);
             else {

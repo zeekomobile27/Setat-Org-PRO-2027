@@ -90,7 +90,7 @@ public class SupportChatActivity extends AppCompatActivity {
     private com.google.firebase.database.Query ageProtectedMessagesQuery;
     private ChildEventListener ageProtectedMessagesListener;
     private final Runnable ageAccessListener = () -> {
-        if (chatInitialized && !AgeProtectionManager.allowsCommercialFeatures() && !isFinishing()) finish();
+        if (chatInitialized && !AgeProtectionManager.allowsChats() && !isFinishing()) finish();
     };
 
     @Override
@@ -108,13 +108,13 @@ public class SupportChatActivity extends AppCompatActivity {
         chatPartnerImage = getIntent().getStringExtra("partner_image");
         
         // A cold notification can start this Activity before the Play response is ready.
-        if (AgeProtectionManager.allowsCommercialFeatures()) openProtectedChat();
+        if (AgeProtectionManager.allowsChats()) openProtectedChat();
         else if (!AgeProtectionManager.isChecking()) { AgeProtectionManager.showRestriction(this); finish(); }
     }
 
     private void openProtectedChat() {
         if (isFinishing() || isDestroyed() || chatInitialized) return;
-        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+        if (!AgeProtectionManager.allowsChats()) {
             AgeProtectionManager.showRestriction(this);
             finish();
             return;
@@ -301,6 +301,13 @@ public class SupportChatActivity extends AppCompatActivity {
             }
         }
     }
+
+    /** Resolve the current chat Activity when a rewarded callback resumes after rotation. */
+    private static void openUrlForCurrentOwner(YandexAdsHelper helper, String url) {
+        Activity owner = helper == null ? null : helper.getActivity();
+        if (owner instanceof SupportChatActivity && !owner.isFinishing() && !owner.isDestroyed())
+            ((SupportChatActivity) owner).openUrlInBrowser(url);
+    }
     
     private void toggleBanUser() {
         banRef.addListenerForSingleValueEvent(new ValueEventListener() {
@@ -326,7 +333,7 @@ public class SupportChatActivity extends AppCompatActivity {
         ageProtectedBanListener = banRef.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(DataSnapshot snapshot) {
-                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
+                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
                 Boolean isBanned = snapshot.getValue(Boolean.class);
                 View blurBottomBar = findViewById(R.id.blurBottomBar);
                 
@@ -366,7 +373,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void sendMessage() {
-        if (!AgeProtectionManager.allowsCommercialFeatures()) { AgeProtectionManager.showRestriction(this); return; }
+        if (!AgeProtectionManager.allowsChats()) { AgeProtectionManager.showRestriction(this); return; }
         FirebaseUser user = mAuth.getCurrentUser();
         if (user == null) {
             Toast.makeText(this, tr("الرجاء تسجيل الدخول", "Please login"), Toast.LENGTH_SHORT).show();
@@ -482,7 +489,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void resetUnreadCount() {
-        if (metadataRef == null || !AgeProtectionManager.allowsCommercialFeatures()) return;
+        if (metadataRef == null || !AgeProtectionManager.allowsChats()) return;
         if (isAdmin) {
             metadataRef.child("unreadCountAdmin").setValue(0);
         } else {
@@ -495,7 +502,7 @@ public class SupportChatActivity extends AppCompatActivity {
         ageProtectedMessagesListener = ageProtectedMessagesQuery.addChildEventListener(new ChildEventListener() {
             @Override
             public void onChildAdded(DataSnapshot snapshot, String previousChildName) {
-                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
+                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
                 SupportChatMessage msg = snapshot.getValue(SupportChatMessage.class);
                 if (msg != null) {
                     msg.messageId = snapshot.getKey();
@@ -532,7 +539,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void sendWelcomeMessage() {
-        if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
+        if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
         String welcomeTextAr = "مرحباً بك\nكيف يمكنني مساعدتك؟";
         String welcomeTextEn = "Welcome\nHow can I help you?";
 
@@ -639,7 +646,7 @@ public class SupportChatActivity extends AppCompatActivity {
             }
             return;
         }
-        if (!chatInitialized || !AgeProtectionManager.allowsCommercialFeatures()) { finish(); return; }
+        if (!chatInitialized || !AgeProtectionManager.allowsChats()) { finish(); return; }
         resetUnreadCount();
         currentActiveRoom = roomUid; // تسجيل الدخول للمحادثة
         if (yandexAdsHelper != null) yandexAdsHelper.onResume();
@@ -774,7 +781,9 @@ public class SupportChatActivity extends AppCompatActivity {
                             openUrlInBrowser(finalUrl);
                         } else { // المستخدم العادي يجبر على مشاهدة الإعلان
                             if (yandexAdsHelper != null) {
-                                yandexAdsHelper.showAdDialog(finalUrl, pendingUrl -> openUrlInBrowser(pendingUrl));
+                                YandexAdsHelper adsHelper = yandexAdsHelper;
+                                adsHelper.showAdDialog(finalUrl,
+                                        pendingUrl -> openUrlForCurrentOwner(adsHelper, pendingUrl));
                             } else {
                                 openUrlInBrowser(finalUrl);
                             }
@@ -846,7 +855,9 @@ public class SupportChatActivity extends AppCompatActivity {
                             openUrlInBrowser(finalUrl);
                         } else { // المستخدم العادي يجبر على مشاهدة الإعلان
                             if (yandexAdsHelper != null) {
-                                yandexAdsHelper.showAdDialog(finalUrl, pendingUrl -> openUrlInBrowser(pendingUrl));
+                                YandexAdsHelper adsHelper = yandexAdsHelper;
+                                adsHelper.showAdDialog(finalUrl,
+                                        pendingUrl -> openUrlForCurrentOwner(adsHelper, pendingUrl));
                             } else {
                                 openUrlInBrowser(finalUrl);
                             }

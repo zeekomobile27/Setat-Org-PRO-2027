@@ -21,7 +21,7 @@ public class MyApplication extends Application {
     private int startedAppActivities;
 
     private void updateAgePrivacy() {
-        boolean allowed = AgeProtectionManager.allowsCommercialFeatures();
+        boolean allowed = AgeProtectionManager.allowsAnalytics();
         FirebaseAnalytics.getInstance(this).setAnalyticsCollectionEnabled(allowed);
         if (allowed && !metricaStarted) {
             AppMetricaConfig config = AppMetricaConfig.newConfigBuilder(

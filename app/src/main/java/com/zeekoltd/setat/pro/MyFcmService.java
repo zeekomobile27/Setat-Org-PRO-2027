@@ -42,7 +42,7 @@ public class MyFcmService extends FirebaseMessagingService {
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
-        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+        if (!AgeProtectionManager.allowsChats()) {
             Map<String, String> protectedData = remoteMessage.getData();
             String room = protectedData.get("room_uid");
             // Never display private chat content before checking the current age policy.
@@ -82,7 +82,7 @@ public class MyFcmService extends FirebaseMessagingService {
 
                 if (currentActivity != null) {
                     new Handler(Looper.getMainLooper()).post(() -> {
-                        if (AgeProtectionManager.allowsCommercialFeatures())
+                        if (AgeProtectionManager.allowsChats())
                             showInAppGlassNotification(currentActivity, title, body, roomUid);
                     });
                 } else {

@@ -40,9 +40,9 @@ import java.util.ArrayList;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.CopyOnWriteArraySet;
 
-/** Age protection. Only the independently declared local category is saved; never Play signals or birth dates. All writes on main. */
+/** Age protection. Only a local age category may be saved; never Play signals or birth dates. All writes on main. */
 public final class AgeProtectionManager {
-    enum State { CHECKING, NOT_REQUIRED, ADULT, TEEN, MINOR, UNKNOWN, LOCAL_SCREEN_REQUIRED, STORE_UNAVAILABLE, VERIFICATION_REQUIRED, APPROVAL_RESTRICTED }
+    enum State { CHECKING, NOT_REQUIRED, ADULT, TEEN, MINOR, UNKNOWN, AGE_NOT_SHARED, LOCAL_SCREEN_REQUIRED, LOCAL_SCREEN_CANCELLED, STORE_UNAVAILABLE, VERIFICATION_REQUIRED, APPROVAL_RESTRICTED }
     private static volatile State state = State.CHECKING;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArraySet<Runnable> listeners = new CopyOnWriteArraySet<>();
@@ -65,7 +65,6 @@ public final class AgeProtectionManager {
     private static final long APPLICABILITY_GRACE_MS = 120_000L;
     private static long lastNonMandatoryResult;
     private static boolean mandatorySeen;
-    private static Runnable applicabilityExpiry;
     // Local, self-declared screening is distinct from Play-provided signals.
     // It is never used after a failed applicability check or for mandatory sharing.
     private static final String LOCAL_PREFS = "local_age_screen_v1";
@@ -76,23 +75,33 @@ public final class AgeProtectionManager {
     private static boolean localProtected;
     private static boolean localModeAvailable;
     private static boolean optionalAccessDeclined;
+    private static boolean userDeclinedAccess;
     private static boolean officialResultActive;
     private static Dialog localScreen;
     private static WeakReference<Activity> localScreenOwner = new WeakReference<>(null);
+    private static boolean localScreenRequested;
 
 
     private AgeProtectionManager() { }
 
     public static boolean allowsCommercialFeatures() {
-        State current = state;
-        return current == State.ADULT || current == State.NOT_REQUIRED;
+        return stateAllowsCommercialFeatures(state);
     }
-    // Purchases are a separate, user-initiated store operation. The store must
-    // still authorize the transaction; a teen signal is not parental consent.
-    public static boolean allowsPurchaseRequests() {
-        return allowsCommercialFeatures() || state == State.TEEN;
+    static boolean stateAllowsCommercialFeatures(State candidate) {
+        return candidate == State.ADULT || candidate == State.NOT_REQUIRED;
     }
+    static boolean shouldOpenLocalScreen(State candidate, boolean localEvaluationAllowed) {
+        return candidate == State.LOCAL_SCREEN_REQUIRED && localEvaluationAllowed;
+    }
+    public static boolean allowsAds() { return allowsCommercialFeatures(); }
+    public static boolean allowsExclusiveContent() { return allowsCommercialFeatures(); }
+    public static boolean allowsPurchaseRequests() { return allowsCommercialFeatures(); }
+    public static boolean allowsChats() { return allowsCommercialFeatures(); }
+    public static boolean allowsAnalytics() { return allowsCommercialFeatures(); }
+    public static State getState() { return state; }
     public static boolean isChecking() { return state == State.CHECKING; }
+    /** Starts a fresh official check only in response to a user action. */
+    public static void requestEligibilityCheck(Activity activity) { refresh(activity, true); }
     public static void addListener(Runnable listener) { listeners.add(listener); }
     public static void removeListener(Runnable listener) { listeners.remove(listener); }
     public static void whenSettled(Runnable action) {
@@ -124,6 +133,10 @@ public final class AgeProtectionManager {
                 && lastFinished != 0 && SystemClock.elapsedRealtime() - lastFinished >= RECOVERY_DELAY_MS) {
             scheduleRecovery();
         }
+        // A local age screen is user initiated. Recreate it after configuration
+        // changes, but never start it automatically at app launch.
+        if (localScreenRequested && state == State.LOCAL_SCREEN_REQUIRED && canEditLocal())
+            showLocalScreen(activity, false);
     }
 
     public static void onActivityPaused(Activity activity) {
@@ -142,6 +155,7 @@ public final class AgeProtectionManager {
 
     private static void refresh(Activity activity, boolean userInitiated) {
         if (inFlight || localScreen != null || !isAgeUiReady(activity)) return;
+        if (userDeclinedAccess && !userInitiated) return;
         // Reuse a recent definitive result; do not throttle unresolved checks on a new foreground entry.
         if (!userInitiated && lastFinished != 0 && !technicalFailure && state != State.VERIFICATION_REQUIRED
                 && SystemClock.elapsedRealtime() - lastFinished < 30_000L) return;
@@ -151,11 +165,7 @@ public final class AgeProtectionManager {
             recoveryBatchUsed = false;
         }
         attempts = 0;
-        if (!canReuseNonMandatory()) {
-            if (allowsPurchaseRequests()) updateState(State.CHECKING);
-        } else {
-            scheduleApplicabilityExpiry();
-        }
+        updateState(State.CHECKING);
         startAttempt(activity);
     }
 
@@ -163,6 +173,8 @@ public final class AgeProtectionManager {
         if (!isAgeUiReady(activity)) return;
         inFlight = true;
         attempts++;
+        mandatorySeen = false;
+        lastNonMandatoryResult = 0L;
         final int request = ++generation;
         timeout = () -> handleFailure(request, null, activity);
         MAIN.postDelayed(timeout, ATTEMPT_TIMEOUT_MS);
@@ -176,31 +188,24 @@ public final class AgeProtectionManager {
                     if (!mandatory) {
                         mandatorySeen = false;
                         lastNonMandatoryResult = SystemClock.elapsedRealtime();
-                        // An empty set says nothing about age. Prefer Google Play's consented
-                        // range. Only use an independent local screen when sharing is unavailable
-                        // by choice and the successful applicability check says it is not mandatory.
-                        if (optionalAccessDeclined && !officialResultActive && lastRestriction == null) {
-                            finishLocal(request, activity);
-                            return;
-                        }
+                        // An empty set says only that sharing is not mandatory. It is not an
+                        // age signal or permission to use a local DOB declaration as a bypass.
                     } else {
                         mandatorySeen = true;
                         localModeAvailable = false;
                         if (localScreen != null) localScreen.dismiss();
                         lastNonMandatoryResult = 0;
-                        cancelApplicabilityExpiry();
-                        if (allowsPurchaseRequests()) updateState(State.CHECKING);
+                        if (state != State.CHECKING) updateState(State.CHECKING);
                     }
                     Activity owner = activeActivity();
                     if (owner == null) { handleFailure(request, null, activity); return; }
-                    requestOfficialAge(manager, request, owner, mandatory);
+                    requestOfficialAge(manager, request, owner);
                 })
                 .addOnFailureListener(error -> handleFailure(request, error, activity));
         } catch (RuntimeException error) { handleFailure(request, error, activity); }
     }
 
-    private static void requestOfficialAge(AgeSignalsManager manager, int request,
-                                           Activity owner, boolean mandatory) {
+    private static void requestOfficialAge(AgeSignalsManager manager, int request, Activity owner) {
         localModeAvailable = false;
         // A previously accepted local declaration does not override a new official response.
         try {
@@ -210,19 +215,21 @@ public final class AgeProtectionManager {
                         if (!current(request)) return;
                         Integer status = access.ageSignalsStatus();
                         if (status == null) { handleFailure(request, null, owner); return; }
-                        if (status == AgeSignalsStatus.VERIFICATION_REQUIRED) {
+                        State accessState = classifyAccessStatus(status);
+                        if (accessState == State.VERIFICATION_REQUIRED) {
                             finishOfficial(request, State.VERIFICATION_REQUIRED, owner); return;
                         }
-                        if (status == AgeSignalsStatus.NOT_SHARED && !mandatory) {
+                        if (accessState == State.AGE_NOT_SHARED) {
                             optionalAccessDeclined = true;
-                            if (!officialResultActive && lastRestriction == null) finishLocal(request, owner);
-                            else finish(request, State.UNKNOWN, owner);
+                            userDeclinedAccess = true;
+                            finish(request, State.AGE_NOT_SHARED, owner);
                             return;
                         }
-                        if (status != AgeSignalsStatus.SHARED) {
+                        if (accessState != State.CHECKING) {
                             finish(request, State.UNKNOWN, owner); return;
                         }
                         optionalAccessDeclined = false;
+                        userDeclinedAccess = false;
                         officialResultActive = true;
                         try {
                             restartTimeout(request, owner, ATTEMPT_TIMEOUT_MS);
@@ -230,8 +237,7 @@ public final class AgeProtectionManager {
                                     .addOnSuccessListener(signal -> {
                                         if (!current(request)) return;
                                         Integer approval = signal.significantChangeStatus();
-                                        if (approval != null && (approval == SignificantChangeStatus.PENDING
-                                                || approval == SignificantChangeStatus.DECLINED)) {
+                                        if (approval != null && requiresParentalApproval(approval)) {
                                             finishOfficial(request, State.APPROVAL_RESTRICTED, owner); return;
                                         }
                                         finishOfficial(request, classify(signal.ageLower(), signal.ageUpper()), owner);
@@ -250,6 +256,7 @@ public final class AgeProtectionManager {
         if (next == State.MINOR || next == State.TEEN || next == State.APPROVAL_RESTRICTED
                 || next == State.VERIFICATION_REQUIRED) lastRestriction = next;
         if (next == State.ADULT) lastRestriction = null;
+        lastFailureCode = null;
         finish(request, next, activity);
     }
 
@@ -262,7 +269,6 @@ public final class AgeProtectionManager {
         localModeAvailable = true;
         State next = localProtected ? State.MINOR : localAdult ? State.NOT_REQUIRED : State.LOCAL_SCREEN_REQUIRED;
         finish(request, next, activity);
-        scheduleApplicabilityExpiry();
         // No automatic local date prompt at startup. An unresolved age stays
         // protected until a user requests a gated feature or uses the profile button.
     }
@@ -273,30 +279,6 @@ public final class AgeProtectionManager {
         MAIN.postDelayed(timeout, delay);
     }
 
-    private static boolean canReuseNonMandatory() {
-        return !mandatorySeen && !officialResultActive && optionalAccessDeclined && localAdult && !localProtected && lastRestriction == null && lastNonMandatoryResult != 0
-                && SystemClock.elapsedRealtime() - lastNonMandatoryResult < APPLICABILITY_GRACE_MS;
-    }
-
-    private static void cancelApplicabilityExpiry() {
-        if (applicabilityExpiry != null) MAIN.removeCallbacks(applicabilityExpiry);
-        applicabilityExpiry = null;
-    }
-
-    private static void scheduleApplicabilityExpiry() {
-        cancelApplicabilityExpiry();
-        if (!canReuseNonMandatory()) return;
-        // A normal confirmed result does not expire mid-session. If a refresh failed,
-        // the short grace ends even when no further lifecycle event occurs.
-        applicabilityExpiry = () -> {
-            applicabilityExpiry = null;
-            if ((technicalFailure || inFlight) && state == State.NOT_REQUIRED
-                    && !canReuseNonMandatory()) updateState(State.UNKNOWN);
-        };
-        MAIN.postDelayed(applicabilityExpiry, Math.max(1L, APPLICABILITY_GRACE_MS
-                - (SystemClock.elapsedRealtime() - lastNonMandatoryResult)));
-    }
-
     static boolean isRetryable(Throwable error) {
         if (error == null) return true; // Timeout or missing technical response.
         if (!(error instanceof AgeSignalsException)) return false;
@@ -304,7 +286,7 @@ public final class AgeProtectionManager {
         return code == AgeSignalsErrorCode.NETWORK_ERROR
                 || code == AgeSignalsErrorCode.CANNOT_BIND_TO_SERVICE
                 || code == AgeSignalsErrorCode.CLIENT_TRANSIENT_ERROR
-                || code == AgeSignalsErrorCode.API_NOT_AVAILABLE;
+                || code == AgeSignalsErrorCode.INTERNAL_ERROR;
     }
 
     private static void clearTimeout() {
@@ -318,49 +300,61 @@ public final class AgeProtectionManager {
     }
 
     private static boolean technicalFailure;
+    private static Integer lastFailureCode;
 
     private static void handleFailure(int request, Throwable error, Activity activity) {
         if (!current(request)) return;
+        lastFailureCode = error instanceof AgeSignalsException
+                ? ((AgeSignalsException) error).getErrorCode() : null;
         boolean retryable = isRetryable(error);
         if (retryable && attempts < 2 && activeActivity() != null) {
             clearTimeout();
             // Invalidate the failed attempt before retrying, so late callbacks cannot change policy.
             ++generation;
+            long delay = RETRY_DELAY_MS * (1L << Math.min(2, Math.max(0, attempts - 1)));
             retry = () -> {
                 retry = null;
                 Activity owner = activeActivity();
                 if (owner == null) {
-                    finish(generation, canReuseNonMandatory() ? State.NOT_REQUIRED : State.UNKNOWN, activity);
+                    finish(generation, State.UNKNOWN, activity);
                     technicalFailure = true;
-                    scheduleApplicabilityExpiry();
                     scheduleRecovery();
                     return;
                 }
                 startAttempt(owner);
             };
-            MAIN.postDelayed(retry, RETRY_DELAY_MS);
+            MAIN.postDelayed(retry, delay);
             return;
         }
-        // Do not infer adulthood or non-mandatory sharing from an error. Preserve
-        // only a recent successful non-mandatory result during a transient error.
+        // Record the concrete failure for the user-facing retry guidance below.
         if (error instanceof AgeSignalsException) {
             int code = ((AgeSignalsException) error).getErrorCode();
             android.util.Log.w("AgeProtection", "Age API error code: " + code);
             if (code == AgeSignalsErrorCode.APP_NOT_OWNED) {
                 // Installation provenance is not an age signal; never grant access from it.
                 lastNonMandatoryResult = 0;
-                cancelApplicabilityExpiry();
                 if (localScreen != null) localScreen.dismiss();
                 finish(request, State.STORE_UNAVAILABLE, activity);
                 return;
             }
+            android.util.Log.w("AgeProtection", "Age API failure: " + errorMessage(code));
         } else {
             android.util.Log.w("AgeProtection", "Age API request did not complete");
         }
-        finish(request, retryable && canReuseNonMandatory() ? State.NOT_REQUIRED : State.UNKNOWN, activity);
+        // A local age screen is an independent fallback only after Play successfully
+        // confirmed that sharing is not mandatory and before it returned any user or
+        // parental decision. It is never used for NOT_SHARED, mandatory sharing,
+        // verification-required, an earlier official restriction, or APP_NOT_OWNED.
+        boolean appNotOwned = error instanceof AgeSignalsException
+                && ((AgeSignalsException) error).getErrorCode() == AgeSignalsErrorCode.APP_NOT_OWNED;
+        if (canUseLocalAgeFallback(mandatorySeen, userDeclinedAccess, officialResultActive,
+                lastRestriction, lastNonMandatoryResult, SystemClock.elapsedRealtime(), appNotOwned)) {
+            finishLocal(request, activity);
+            return;
+        }
+        finish(request, State.UNKNOWN, activity);
         technicalFailure = retryable;
         if (retryable) {
-            scheduleApplicabilityExpiry();
             scheduleRecovery();
         }
     }
@@ -380,10 +374,30 @@ public final class AgeProtectionManager {
     }
 
     static State classify(Integer lower, Integer upper) {
-        if (lower == null || lower < 0 || lower > 18 || (upper != null && (upper < lower || upper > 18))) return State.UNKNOWN;
+        if (lower == null || lower < 0 || (upper != null && (upper < lower || upper < 0))) return State.UNKNOWN;
         if (lower >= 18) return State.ADULT;
         if (upper != null && upper < 18) return lower >= 13 ? State.TEEN : State.MINOR;
-        return State.UNKNOWN; // Custom ranges may cross the adult boundary.
+        return State.UNKNOWN; // A range crossing 18 is never treated as adult.
+    }
+
+    static State classifyAccessStatus(Integer status) {
+        if (status == null) return State.UNKNOWN;
+        if (status == AgeSignalsStatus.SHARED) return State.CHECKING;
+        if (status == AgeSignalsStatus.NOT_SHARED) return State.AGE_NOT_SHARED;
+        if (status == AgeSignalsStatus.VERIFICATION_REQUIRED) return State.VERIFICATION_REQUIRED;
+        return State.UNKNOWN;
+    }
+
+    static boolean requiresParentalApproval(int status) {
+        return status == SignificantChangeStatus.PENDING || status == SignificantChangeStatus.DECLINED;
+    }
+
+    static boolean canUseLocalAgeFallback(boolean mandatory, boolean userDeclined,
+                                          boolean officialResult, State priorRestriction,
+                                          long applicableAt, long now, boolean appNotOwned) {
+        return !mandatory && !userDeclined && !officialResult && priorRestriction == null
+                && applicableAt > 0L && now >= applicableAt
+                && now - applicableAt < APPLICABILITY_GRACE_MS && !appNotOwned;
     }
 
     private static boolean current(int request) { return inFlight && request == generation; }
@@ -427,17 +441,24 @@ public final class AgeProtectionManager {
     private static boolean canEditLocal() {
         return localModeAvailable && !mandatorySeen && !officialResultActive
                 && lastRestriction == null && !inFlight && !technicalFailure
+                && lastNonMandatoryResult > 0L
+                && SystemClock.elapsedRealtime() >= lastNonMandatoryResult
+                && SystemClock.elapsedRealtime() - lastNonMandatoryResult < APPLICABILITY_GRACE_MS
                 && (state == State.LOCAL_SCREEN_REQUIRED || state == State.NOT_REQUIRED || state == State.MINOR);
     }
 
     private static void offerLocalScreen(Activity activity) {
-        if (isAgeUiReady(activity) && state == State.LOCAL_SCREEN_REQUIRED && canEditLocal()) showLocalScreen(activity, false);
+        if (isAgeUiReady(activity) && shouldOpenLocalScreen(state, canEditLocal())) {
+            localScreenRequested = true;
+            showLocalScreen(activity, false);
+        }
     }
 
     /** Separate profile action. Manual declarations never override a Play restriction. */
     public static void showManualAgeDialog(Activity activity) {
         if (!isAgeUiReady(activity) || localScreen != null) return;
         if (canEditLocal()) {
+            localScreenRequested = true;
             showLocalScreen(activity, true);
             return;
         }
@@ -445,7 +466,18 @@ public final class AgeProtectionManager {
         LinearLayout content = verticalContainer(activity);
         View retryButton = dialogButton(activity, content, en ? "Check with Google Play" : "التحقق عبر Google Play");
         View closeButton = dialogButton(activity, content, en ? "Close" : "إغلاق");
-        String message = en
+        String message;
+        if (state == State.AGE_NOT_SHARED) message = en
+                ? "Google Play did not share age information. Restricted features stay unavailable until the age-sharing choice is changed in Google Play."
+                : "لم يشارك Google Play معلومات العمر. تبقى الميزات المقيّدة غير متاحة حتى تغيير خيار مشاركة العمر في Google Play.";
+        else if (state == State.VERIFICATION_REQUIRED) message = en
+                ? "Google Play requires age verification. Complete it in Google Play, then return and check again."
+                : "يتطلب Google Play التحقق من العمر. أكمله في Google Play ثم عُد وأعد التحقق.";
+        else if (state == State.STORE_UNAVAILABLE) message = en
+                ? "Google Play could not verify this installation. Open the Play-installed version and retry."
+                : "تعذر على Google Play التحقق من هذا التثبيت. افتح النسخة المثبتة من Play ثم أعد المحاولة.";
+        else if (state == State.UNKNOWN) message = failureMessage(en);
+        else message = en
                 ? "Google Play age information takes priority. Manual entry cannot replace official verification."
                 : "تُعتمد معلومات العمر من Google Play أولاً. لا يحل الإدخال اليدوي محل التحقق الرسمي.";
         Dialog dialog = createAgeDialog(activity, content,
@@ -458,6 +490,7 @@ public final class AgeProtectionManager {
 
     private static void showLocalScreen(Activity activity, boolean manual) {
         if (!canEditLocal() || localScreen != null || !isAgeUiReady(activity)) return;
+        localScreenRequested = true;
         boolean en = isEnglish(activity);
         LinearLayout container = verticalContainer(activity);
         LinearLayout fields = new LinearLayout(activity);
@@ -497,7 +530,17 @@ public final class AgeProtectionManager {
         });
         if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        close.setOnClickListener(v -> dialog.dismiss());
+        close.setOnClickListener(v -> {
+            localScreenRequested = false;
+            localModeAvailable = false;
+            updateState(State.LOCAL_SCREEN_CANCELLED);
+            dialog.dismiss();
+        });
+        dialog.setOnCancelListener(ignored -> {
+            localScreenRequested = false;
+            localModeAvailable = false;
+            updateState(State.LOCAL_SCREEN_CANCELLED);
+        });
         save.setOnClickListener(v -> {
             if (!canEditLocal()) { dialog.dismiss(); return; }
             try {
@@ -521,7 +564,7 @@ public final class AgeProtectionManager {
                 activity.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE).edit()
                         .putString(LOCAL_CATEGORY, localAdult ? LOCAL_ADULT : LOCAL_PROTECTED).apply();
                 updateState(localAdult ? State.NOT_REQUIRED : State.MINOR);
-                scheduleApplicabilityExpiry();
+                localScreenRequested = false;
                 dialog.dismiss();
             } catch (IllegalArgumentException error) {
                 Toast.makeText(activity, en ? "Enter a valid date." : "أدخل تاريخاً صحيحاً.", Toast.LENGTH_SHORT).show();
@@ -698,22 +741,97 @@ public final class AgeProtectionManager {
     }
 
     public static void showRestriction(Context context) {
+        if (context instanceof Activity && isAgeUiReady((Activity) context)
+                && shouldOpenLocalScreen(state, canEditLocal())) {
+            localScreenRequested = true;
+            showLocalScreen((Activity) context, false);
+            return;
+        }
+        if (context instanceof Activity && isAgeUiReady((Activity) context) && state != State.CHECKING
+                && (state == State.UNKNOWN || state == State.STORE_UNAVAILABLE
+                || state == State.VERIFICATION_REQUIRED || state == State.AGE_NOT_SHARED
+                || state == State.LOCAL_SCREEN_CANCELLED)
+                && localScreen == null) {
+            showManualAgeDialog((Activity) context);
+            return;
+        }
         boolean en = "en".equals(context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getString("app_language", "ar"));
         String message;
         if (state == State.VERIFICATION_REQUIRED) message = en ? "Complete age verification in Google Play, then reopen the app." : "أكمل التحقق من العمر في Google Play ثم أعد فتح التطبيق.";
         else if (state == State.STORE_UNAVAILABLE) message = en ? "Google Play could not establish ownership of this installation. Age information is unavailable; use a supported installation to verify eligibility." : "لم يتمكن Google Play من التحقق من ملكية هذه النسخة. معلومات العمر غير متاحة؛ يلزم تثبيت مدعوم للتحقق من الأهلية.";
-        else if (state == State.LOCAL_SCREEN_REQUIRED) {
-            if (context instanceof Activity && activeActivity() == context && !inFlight) offerLocalScreen((Activity) context);
-            else Toast.makeText(context, en ? "Age information is needed to use this feature." : "يلزم تحديد الفئة العمرية لاستخدام هذه الميزة.", Toast.LENGTH_LONG).show();
-            return;
-        }
-        else if (state == State.CHECKING || state == State.UNKNOWN) {
-            message = en ? "Age information is unavailable. Please try again shortly." : "معلومات العمر غير متاحة حالياً. حاول مرة أخرى بعد قليل.";
-            if (state == State.UNKNOWN && technicalFailure && context instanceof Activity
-                    && activeActivity() == context && !inFlight) refresh((Activity) context);
+        else if (state == State.AGE_NOT_SHARED) message = en
+                ? "Age information was not shared in Google Play. Restricted features remain unavailable; review the age-sharing choice in Google Play."
+                : "لم تتم مشاركة معلومات العمر عبر Google Play. تبقى الميزات المقيّدة غير متاحة؛ راجع خيار مشاركة العمر في Google Play.";
+        else if (state == State.LOCAL_SCREEN_REQUIRED) message = en
+                ? "Official age information is needed for this feature."
+                : "يلزم توفر معلومات عمر رسمية لاستخدام هذه الميزة.";
+        else if (state == State.LOCAL_SCREEN_CANCELLED) message = en
+                ? "Age screening was cancelled. Retry when you are ready."
+                : "تم إلغاء التحقق العمري. أعد المحاولة عندما تكون مستعداً.";
+        else if (state == State.CHECKING) message = en
+                ? "Age verification is in progress. Restricted features will remain unavailable until the result is confirmed."
+                : "التحقق العمري جارٍ. تبقى الميزات المقيّدة غير متاحة حتى تأكيد النتيجة.";
+        else if (state == State.UNKNOWN) {
+            message = failureMessage(en);
         }
         else if (state == State.TEEN) message = en ? "This feature is not available for your age group." : "هذه الميزة غير متاحة لفئتك العمرية.";
         else message = en ? "This feature is restricted for age protection." : "هذه الميزة مقيّدة لحماية المستخدمين حسب العمر.";
         Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+    }
+
+    private static String errorMessage(int code) {
+        if (code == AgeSignalsErrorCode.API_NOT_AVAILABLE) return "API_NOT_AVAILABLE";
+        if (code == AgeSignalsErrorCode.PLAY_STORE_NOT_FOUND) return "PLAY_STORE_NOT_FOUND";
+        if (code == AgeSignalsErrorCode.NETWORK_ERROR) return "NETWORK_ERROR";
+        if (code == AgeSignalsErrorCode.PLAY_SERVICES_NOT_FOUND) return "PLAY_SERVICES_NOT_FOUND";
+        if (code == AgeSignalsErrorCode.CANNOT_BIND_TO_SERVICE) return "CANNOT_BIND_TO_SERVICE";
+        if (code == AgeSignalsErrorCode.PLAY_STORE_VERSION_OUTDATED) return "PLAY_STORE_VERSION_OUTDATED";
+        if (code == AgeSignalsErrorCode.PLAY_SERVICES_VERSION_OUTDATED) return "PLAY_SERVICES_VERSION_OUTDATED";
+        if (code == AgeSignalsErrorCode.SDK_VERSION_OUTDATED) return "SDK_VERSION_OUTDATED";
+        if (code == AgeSignalsErrorCode.CLIENT_TRANSIENT_ERROR) return "CLIENT_TRANSIENT_ERROR";
+        if (code == AgeSignalsErrorCode.APP_NOT_OWNED) return "APP_NOT_OWNED";
+        if (code == AgeSignalsErrorCode.DEVICE_NOT_SUPPORTED) return "DEVICE_NOT_SUPPORTED";
+        if (code == AgeSignalsErrorCode.INTERNAL_ERROR) return "INTERNAL_ERROR";
+        return "AGE_SIGNALS_ERROR_" + code;
+    }
+
+    private static String failureMessage(boolean en) {
+        Integer code = lastFailureCode;
+        if (code == null) return en
+                ? "Age verification could not be completed. Please retry. No age category has been inferred."
+                : "تعذر إكمال التحقق العمري. يرجى إعادة المحاولة. لم يتم استنتاج أي فئة عمرية.";
+        if (code == AgeSignalsErrorCode.API_NOT_AVAILABLE) return en
+                ? "Google Play age verification is not available for this app or device. Update Google Play and retry."
+                : "التحقق العمري من Google Play غير متاح لهذا التطبيق أو الجهاز. حدّث Google Play ثم أعد المحاولة.";
+        if (code == AgeSignalsErrorCode.PLAY_STORE_NOT_FOUND) return en
+                ? "Google Play Store is not available on this device. Age eligibility cannot be confirmed here."
+                : "متجر Google Play غير متاح على هذا الجهاز. لا يمكن تأكيد الأهلية العمرية هنا.";
+        if (code == AgeSignalsErrorCode.NETWORK_ERROR) return en
+                ? "A network connection is needed to verify age. Reconnect and retry."
+                : "يلزم اتصال بالشبكة للتحقق من العمر. أعد الاتصال ثم حاول مجدداً.";
+        if (code == AgeSignalsErrorCode.PLAY_SERVICES_NOT_FOUND) return en
+                ? "Google Play services are unavailable. Update or enable them, then retry."
+                : "خدمات Google Play غير متاحة. حدّثها أو فعّلها ثم أعد المحاولة.";
+        if (code == AgeSignalsErrorCode.CANNOT_BIND_TO_SERVICE) return en
+                ? "Google Play could not start the age check. Retry in a moment."
+                : "تعذر بدء التحقق عبر Google Play. أعد المحاولة بعد قليل.";
+        if (code == AgeSignalsErrorCode.PLAY_STORE_VERSION_OUTDATED) return en
+                ? "Update Google Play Store, then retry the age check."
+                : "حدّث متجر Google Play ثم أعد التحقق من العمر.";
+        if (code == AgeSignalsErrorCode.PLAY_SERVICES_VERSION_OUTDATED) return en
+                ? "Update Google Play services, then retry the age check."
+                : "حدّث خدمات Google Play ثم أعد التحقق من العمر.";
+        if (code == AgeSignalsErrorCode.CLIENT_TRANSIENT_ERROR || code == AgeSignalsErrorCode.INTERNAL_ERROR) return en
+                ? "Google Play had a temporary age-check problem. Retry shortly."
+                : "حدثت مشكلة مؤقتة في التحقق عبر Google Play. أعد المحاولة بعد قليل.";
+        if (code == AgeSignalsErrorCode.DEVICE_NOT_SUPPORTED) return en
+                ? "This device is not supported for Google Play age verification. Restricted features stay unavailable."
+                : "هذا الجهاز غير مدعوم للتحقق العمري من Google Play. تبقى الميزات المقيّدة غير متاحة.";
+        if (code == AgeSignalsErrorCode.SDK_VERSION_OUTDATED) return en
+                ? "The app's age-verification component is outdated. Update the app to continue."
+                : "مكوّن التحقق العمري في التطبيق قديم. حدّث التطبيق للمتابعة.";
+        return en
+                ? "Google Play could not confirm age eligibility. Restricted features stay unavailable."
+                : "تعذر على Google Play تأكيد الأهلية العمرية. تبقى الميزات المقيّدة غير متاحة.";
     }
 }

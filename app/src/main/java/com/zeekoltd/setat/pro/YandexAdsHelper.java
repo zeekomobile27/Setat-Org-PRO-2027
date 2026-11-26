@@ -53,6 +53,11 @@ public class YandexAdsHelper {
     public static YandexAdsHelper getInstance(Activity activity) {
         if (instance == null) instance = new YandexAdsHelper(activity);
         else {
+            Activity previous = instance.getActivity();
+            if (instance.pendingAgeDownload != null && previous != null
+                    && previous.isChangingConfigurations() && previous.getClass() == activity.getClass()) {
+                instance.pendingAgeDownload.owner = new WeakReference<>(activity);
+            }
             instance.activityRef = new WeakReference<>(activity);
             instance.density = activity.getResources().getDisplayMetrics().density;
         }
@@ -94,7 +99,20 @@ public class YandexAdsHelper {
         }
     };
     private final Runnable ageListener = () -> {
-        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+        AgeProtectionManager.State ageState = AgeProtectionManager.getState();
+        // CHECKING blocks new requests, but is not a restrictive result. Keep a
+        // running ad and the user's queued action until Play returns fresh data.
+        if (ageState == AgeProtectionManager.State.CHECKING) return;
+        if (ageState == AgeProtectionManager.State.TEEN || ageState == AgeProtectionManager.State.MINOR
+                || ageState == AgeProtectionManager.State.AGE_NOT_SHARED
+                || ageState == AgeProtectionManager.State.APPROVAL_RESTRICTED
+                || ageState == AgeProtectionManager.State.LOCAL_SCREEN_CANCELLED) cancelPendingAgeDownload();
+        else resumePendingAgeDownloadIfReady();
+        if (ageState == AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED && pendingAgeDownload != null
+                && pendingAgeOwnerResumed && isActivityValid()) {
+            AgeProtectionManager.showRestriction(getActivity());
+        }
+        if (!AgeProtectionManager.allowsAds()) {
             dismissAdDialog();
             destroyBanner();
             destroyInterstitial();
@@ -118,7 +136,7 @@ public class YandexAdsHelper {
         }
     };
     private static boolean commercialAdsBlocked() {
-        return SubscriptionManager.getInstance().isProActive() || !AgeProtectionManager.allowsCommercialFeatures();
+        return SubscriptionManager.getInstance().isProActive() || !AgeProtectionManager.allowsAds();
     }
     private String currentLang = "ar";
 
@@ -137,7 +155,24 @@ public class YandexAdsHelper {
     private boolean rewardEarnedForCurrentAd;
     private String pendingUrlAfterAd = "";
     private boolean isShowingAdDialog;
-    private boolean ageDownloadPending;
+    private static final class PendingAgeDownload {
+        final String url;
+        final OnRewardEarnedListener listener;
+        final AgeDeferredActionGate gate = new AgeDeferredActionGate();
+        WeakReference<Activity> owner;
+        final boolean rewardAlreadyEarned;
+        boolean dispatchScheduled;
+        boolean dispatched;
+        PendingAgeDownload(String url, OnRewardEarnedListener listener, Activity owner,
+                           boolean rewardAlreadyEarned) {
+            this.url = url;
+            this.listener = listener;
+            this.owner = new WeakReference<>(owner);
+            this.rewardAlreadyEarned = rewardAlreadyEarned;
+        }
+    }
+    private PendingAgeDownload pendingAgeDownload;
+    private boolean pendingAgeOwnerResumed;
     private Dialog currentAdDialog;
     private Dialog adErrorDialog;
     private OnRewardEarnedListener pendingRewardListener;
@@ -500,14 +535,22 @@ public class YandexAdsHelper {
         dismissAdLoadingDialog();
         dismissCurrentAdPrompt();
         if (earned) {
-            handler.postDelayed(() -> {
-                if (instance == this && generation == rewardedRequestGeneration
-                        && owner == getActivity() && isActivityValid()
-                        && (SubscriptionManager.getInstance().isProActive()
-                            || AgeProtectionManager.allowsCommercialFeatures())) {
-                    deliverAuthorizedDownload(listener, url);
-                }
-            }, 150L);
+            if (AgeProtectionManager.allowsExclusiveContent()) {
+                handler.postDelayed(() -> {
+                    if (instance == this && generation == rewardedRequestGeneration
+                            && owner == getActivity() && isActivityValid()
+                            && AgeProtectionManager.allowsExclusiveContent()) {
+                        deliverAuthorizedDownload(listener, url);
+                    }
+                }, 150L);
+            } else if (AgeDeferredActionGate.canWaitForDownload(AgeProtectionManager.getState())
+                    && owner != null && isActivityValid()) {
+                // Reward eligibility is recorded only after the ad has closed.
+                // Hold that completed action during a required fresh age check.
+                pendingAgeDownload = new PendingAgeDownload(url, listener, owner, true);
+                pendingAgeOwnerResumed = true;
+                AgeProtectionManager.showRestriction(owner);
+            }
         }
     }
 
@@ -519,7 +562,7 @@ public class YandexAdsHelper {
         boolean vip = SubscriptionManager.getInstance().isProActive();
         dismissAdDialog();
         destroyRewarded();
-        if (vip && isActivityValid()) {
+        if (vip && AgeProtectionManager.allowsExclusiveContent() && isActivityValid()) {
             deliverAuthorizedDownload(listener, url);
         } else if (isActivityValid()) {
             AgeProtectionManager.showRestriction(getActivity());
@@ -528,6 +571,11 @@ public class YandexAdsHelper {
 
     private void deliverAuthorizedDownload(OnRewardEarnedListener listener, String url) {
         if (url == null || url.trim().isEmpty()) return;
+        if (!AgeProtectionManager.allowsExclusiveContent()) {
+            Activity owner = getActivity();
+            if (owner != null && isActivityValid()) AgeProtectionManager.showRestriction(owner);
+            return;
+        }
         try {
             if (listener != null) listener.onRewardEarned(url);
             else openDownloadUrl(url);
@@ -698,17 +746,33 @@ public class YandexAdsHelper {
     // ============================================================
 
     public void showAdDialog(final String url, final OnRewardEarnedListener rewardListener) {
-        if (AgeProtectionManager.isChecking() && !SubscriptionManager.getInstance().isProActive()) {
-            if (ageDownloadPending) return;
-            ageDownloadPending = true;
-            Activity owner = getActivity();
-            WeakReference<Activity> ownerRef = new WeakReference<>(owner);
-            AgeProtectionManager.whenSettled(() -> {
-                ageDownloadPending = false;
-                Activity currentOwner = ownerRef.get();
-                if (instance == this && currentOwner != null && currentOwner == getActivity()
-                        && isActivityValid() && currentOwner.hasWindowFocus()) showAdDialog(url, rewardListener);
-            });
+        Activity activity = getActivity();
+        if (!AgeProtectionManager.allowsExclusiveContent()) {
+            if (activity == null || !isActivityValid()) return;
+            AgeProtectionManager.State ageState = AgeProtectionManager.getState();
+            if (ageState == AgeProtectionManager.State.CHECKING
+                    || ageState == AgeProtectionManager.State.UNKNOWN
+                    || ageState == AgeProtectionManager.State.VERIFICATION_REQUIRED
+                    || ageState == AgeProtectionManager.State.STORE_UNAVAILABLE
+                    || ageState == AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED) {
+                if (pendingAgeDownload == null) {
+                    pendingAgeDownload = new PendingAgeDownload(url, rewardListener, activity, false);
+                    pendingAgeOwnerResumed = true;
+                }
+                // A local screen is already permitted by the preceding official
+                // applicability result; do not replace it with a new Play flow.
+                if (ageState != AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED
+                        && !AgeProtectionManager.isChecking()) {
+                    AgeProtectionManager.requestEligibilityCheck(activity);
+                }
+                if (!AgeProtectionManager.allowsExclusiveContent()) {
+                    AgeProtectionManager.showRestriction(activity);
+                    return;
+                }
+                resumePendingAgeDownloadIfReady();
+                return;
+            }
+            AgeProtectionManager.showRestriction(activity);
             return;
         }
         if (SubscriptionManager.getInstance().isProActive()) {
@@ -716,12 +780,6 @@ public class YandexAdsHelper {
             else openDownloadUrl(url);
             return;
         }
-        if (!AgeProtectionManager.allowsCommercialFeatures()) {
-            Activity owner = getActivity();
-            if (owner != null && isActivityValid()) AgeProtectionManager.showRestriction(owner);
-            return;
-        }
-        Activity activity = getActivity();
         if (activity == null || !isActivityValid()) return;
         if (isShowingAdDialog || isShowingRewardedAd || isDialogLoading) return;
 
@@ -788,6 +846,49 @@ public class YandexAdsHelper {
         if (getWatchCooldownRemainingMs() > 0L) {
             startWatchCooldown(adDialog, watchBtnView, tvWatch);
         }
+    }
+
+    private void resumePendingAgeDownloadIfReady() {
+        PendingAgeDownload request = pendingAgeDownload;
+        if (request == null || !AgeProtectionManager.allowsExclusiveContent()
+                || !pendingAgeOwnerResumed || instance != this) return;
+        Activity owner = request.owner.get();
+        if (owner == null || owner != getActivity() || owner.isFinishing() || owner.isDestroyed()) {
+            cancelPendingAgeDownload();
+            return;
+        }
+        if (request.dispatchScheduled || request.dispatched) return;
+        request.dispatchScheduled = true;
+        handler.post(() -> {
+            // The Activity can pause or be destroyed between scheduling and
+            // execution, so validate the owner and age gate a second time here.
+            if (pendingAgeDownload != request) return;
+            if (instance != this || getActivity() != owner || owner.isFinishing() || owner.isDestroyed()) {
+                cancelPendingAgeDownload();
+                return;
+            }
+            if (!request.gate.tryClaim(AgeProtectionManager.allowsExclusiveContent(),
+                    !owner.isFinishing() && !owner.isDestroyed(), requestOwnerIsResumed(owner))) {
+                request.dispatchScheduled = false;
+                return;
+            }
+            request.dispatched = true;
+            pendingAgeDownload = null;
+            pendingAgeOwnerResumed = false;
+            if (request.rewardAlreadyEarned) deliverAuthorizedDownload(request.listener, request.url);
+            else showAdDialog(request.url, request.listener);
+        });
+    }
+
+    private boolean requestOwnerIsResumed(Activity owner) {
+        return pendingAgeDownload != null && pendingAgeDownload.owner.get() == owner
+                && pendingAgeOwnerResumed;
+    }
+
+    private void cancelPendingAgeDownload() {
+        if (pendingAgeDownload != null) pendingAgeDownload.gate.cancel();
+        pendingAgeDownload = null;
+        pendingAgeOwnerResumed = false;
     }
 
     private View.OnTouchListener createButtonTouchListener() {
@@ -1072,11 +1173,25 @@ public class YandexAdsHelper {
         rewardedTransitionLifecycleCallbacks = new Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity activity, android.os.Bundle state) { }
             @Override public void onActivityStarted(Activity activity) { }
-            @Override public void onActivityResumed(Activity activity) { }
-            @Override public void onActivityPaused(Activity activity) { }
+            @Override public void onActivityResumed(Activity activity) {
+                if (activity == getActivity() && pendingAgeDownload != null) {
+                    pendingAgeOwnerResumed = true;
+                    handler.post(() -> {
+                        if (AgeProtectionManager.getState() == AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED)
+                            AgeProtectionManager.showRestriction(activity);
+                        resumePendingAgeDownloadIfReady();
+                    });
+                }
+            }
+            @Override public void onActivityPaused(Activity activity) {
+                if (pendingAgeDownload != null && pendingAgeDownload.owner.get() == activity)
+                    pendingAgeOwnerResumed = false;
+            }
             @Override public void onActivityStopped(Activity activity) { }
             @Override public void onActivitySaveInstanceState(Activity activity, android.os.Bundle state) { }
             @Override public void onActivityDestroyed(Activity activity) {
+                if (pendingAgeDownload != null && pendingAgeDownload.owner.get() == activity
+                        && !activity.isChangingConfigurations()) cancelPendingAgeDownload();
                 if (activity == getActivity()) {
                     handler.post(() -> {
                         if (activity != getActivity()) return;
@@ -1111,6 +1226,10 @@ public class YandexAdsHelper {
     public void openDownloadUrl(String url) {
         // Opening a user-requested download URL remains valid for Pro users; no ad is involved.
         Activity activity = getActivity();
+        if (!AgeProtectionManager.allowsExclusiveContent()) {
+            if (activity != null && isActivityValid()) AgeProtectionManager.showRestriction(activity);
+            return;
+        }
         if (activity == null || !isActivityValid() || url == null || url.trim().isEmpty()) {
             onRewardedExternalLaunchFailed();
             return;
@@ -1164,7 +1283,11 @@ public class YandexAdsHelper {
     // 8. التنظيف والموت
     // ============================================================
     public void onResume() {}
-    public void onDestroy() { dismissAdDialog(); }
+    public void onDestroy() {
+        Activity activity = getActivity();
+        if (activity == null || !activity.isChangingConfigurations()) cancelPendingAgeDownload();
+        dismissAdDialog();
+    }
 
     private void destroyAll() {
         destroyBanner();

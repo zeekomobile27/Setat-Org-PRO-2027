@@ -29,13 +29,13 @@ public class AdminChatsListActivity extends AppCompatActivity {
     private ViewGroup appRootView;
     private ValueEventListener protectedMetadataListener;
     private final Runnable ageAccessListener = () -> {
-        if (!AgeProtectionManager.allowsCommercialFeatures() && !isFinishing()) finish();
+        if (!AgeProtectionManager.allowsChats() && !isFinishing()) finish();
     };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (!AgeProtectionManager.allowsCommercialFeatures()) { finish(); return; }
+        if (!AgeProtectionManager.allowsChats()) { finish(); return; }
         AgeProtectionManager.addListener(ageAccessListener);
         applyLanguage();
         EdgeToEdgeHelper.enable(getWindow());
@@ -45,7 +45,7 @@ public class AdminChatsListActivity extends AppCompatActivity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (!AgeProtectionManager.allowsCommercialFeatures()) finish();
+        if (!AgeProtectionManager.allowsChats()) finish();
     }
 
     private void initializeAdmin() {
@@ -100,7 +100,7 @@ public class AdminChatsListActivity extends AppCompatActivity {
         protectedMetadataListener = metadataRef.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(DataSnapshot snapshot) {
-                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
+                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
                 roomsList.clear();
                 int totalUnread = 0;
 

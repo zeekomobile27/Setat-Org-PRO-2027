@@ -1,6 +1,7 @@
 package com.zeekoltd.setat.pro;
 
 import android.app.Activity;
+import android.app.Application;
 import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
@@ -19,10 +20,15 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.lang.ref.WeakReference;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.constraintlayout.widget.ConstraintLayout;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
 
 import com.revenuecat.purchases.Package;
 import com.revenuecat.purchases.PurchasesError;
@@ -30,7 +36,111 @@ import com.revenuecat.purchases.PurchasesErrorCode;
 
 public final class SubscriptionDialogHelper {
     private static final String PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions";
+    private static final Map<Dialog, DeferredPurchase> deferredPurchases = new WeakHashMap<>();
     private SubscriptionDialogHelper() { }
+
+    private static final class DeferredPurchase {
+        final WeakReference<Activity> activity;
+        final WeakReference<Dialog> dialog;
+        final WeakReference<TextView> selected;
+        final WeakReference<TextView> other;
+        final WeakReference<ProgressBar> progress;
+        final Package pkg;
+        final AgeDeferredActionGate gate = new AgeDeferredActionGate();
+        final boolean english;
+        final boolean changingPlan;
+        final Runnable stateListener;
+        final Application application;
+        final Application.ActivityLifecycleCallbacks lifecycleCallbacks;
+        boolean dispatchPosted;
+
+        DeferredPurchase(Activity activity, Dialog dialog, Package pkg, boolean english,
+                         boolean changingPlan, TextView selected, TextView other, ProgressBar progress) {
+            this.activity = new WeakReference<>(activity);
+            this.dialog = new WeakReference<>(dialog);
+            this.pkg = pkg;
+            this.english = english;
+            this.changingPlan = changingPlan;
+            this.application = activity.getApplication();
+            this.selected = new WeakReference<>(selected);
+            this.other = new WeakReference<>(other);
+            this.progress = new WeakReference<>(progress);
+            this.stateListener = this::onAgeStateChanged;
+            this.lifecycleCallbacks = new Application.ActivityLifecycleCallbacks() {
+                @Override public void onActivityCreated(Activity a, android.os.Bundle state) { }
+                @Override public void onActivityStarted(Activity a) { }
+                @Override public void onActivityResumed(Activity a) {
+                    if (a == DeferredPurchase.this.activity.get()) continueIfEligible();
+                }
+                @Override public void onActivityPaused(Activity a) { }
+                @Override public void onActivityStopped(Activity a) { }
+                @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle state) { }
+                @Override public void onActivityDestroyed(Activity a) {
+                    if (a == DeferredPurchase.this.activity.get()) cancel();
+                }
+            };
+            application.registerActivityLifecycleCallbacks(lifecycleCallbacks);
+        }
+
+        void onAgeStateChanged() {
+            Activity owner = activity.get();
+            Dialog planDialog = dialog.get();
+            AgeProtectionManager.State age = AgeProtectionManager.getState();
+            if (owner == null || planDialog == null || !planDialog.isShowing()
+                    || owner.isFinishing() || owner.isDestroyed()
+                    || age == AgeProtectionManager.State.TEEN || age == AgeProtectionManager.State.MINOR
+                    || age == AgeProtectionManager.State.AGE_NOT_SHARED
+                    || age == AgeProtectionManager.State.APPROVAL_RESTRICTED
+                    || age == AgeProtectionManager.State.LOCAL_SCREEN_CANCELLED) {
+                cancel();
+                return;
+            }
+            if (AgeProtectionManager.allowsPurchaseRequests()) continueIfEligible();
+        }
+
+        void continueIfEligible() {
+            Activity owner = activity.get();
+            Dialog planDialog = dialog.get();
+            if (owner == null || planDialog == null || !planDialog.isShowing()
+                    || owner.isFinishing() || owner.isDestroyed()
+                    || !AgeProtectionManager.allowsPurchaseRequests() || dispatchPosted) return;
+            dispatchPosted = true;
+            // Defer until the age dialog's click/dismiss stack has unwound.
+            owner.getWindow().getDecorView().post(() -> {
+                dispatchPosted = false;
+                TextView selectedText = selected.get();
+                TextView otherText = other.get();
+                ProgressBar selectedProgress = progress.get();
+                if (selectedText == null || otherText == null || selectedProgress == null
+                        || !planDialog.isShowing()) { cancel(); return; }
+                boolean hostValid = !owner.isFinishing() && !owner.isDestroyed()
+                        && owner.getWindow() != null
+                        && owner.getWindow().getDecorView().isAttachedToWindow();
+                boolean hostResumed = owner instanceof LifecycleOwner
+                        && ((LifecycleOwner) owner).getLifecycle().getCurrentState()
+                        .isAtLeast(Lifecycle.State.RESUMED);
+                if (!gate.tryClaim(AgeProtectionManager.allowsPurchaseRequests(), hostValid, hostResumed)) return;
+                detach();
+                // The original plan tap is held; Google Play still presents its
+                // own purchase confirmation. No purchase is submitted on app launch.
+                beginPurchase(owner, planDialog, english, changingPlan, pkg,
+                        selectedText, otherText, selectedProgress);
+            });
+        }
+
+        void cancel() {
+            gate.cancel();
+            detach();
+        }
+
+        void detach() {
+            AgeProtectionManager.removeListener(stateListener);
+            try { application.unregisterActivityLifecycleCallbacks(lifecycleCallbacks); }
+            catch (IllegalArgumentException ignored) { }
+            Dialog planDialog = dialog.get();
+            if (planDialog != null) synchronized (deferredPurchases) { deferredPurchases.remove(planDialog); }
+        }
+    }
 
     public static void show(@NonNull Activity activity, @NonNull String lang) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
@@ -195,6 +305,10 @@ public final class SubscriptionDialogHelper {
                                       TextView selectedText, TextView otherText,
                                       ProgressBar selectedProgress) {
         if (!AgeProtectionManager.allowsPurchaseRequests()) {
+            AgeProtectionManager.State age = AgeProtectionManager.getState();
+            if (AgeDeferredActionGate.canWaitForPurchase(age)) {
+                deferPurchase(activity, dialog, en, changingPlan, pkg, selectedText, otherText, selectedProgress);
+            }
             AgeProtectionManager.showRestriction(activity);
             return;
         }
@@ -245,6 +359,21 @@ public final class SubscriptionDialogHelper {
                         : "الشراء غير متاح مؤقتاً. حاول مرة أخرى.", Toast.LENGTH_LONG).show();
             }
         });
+    }
+
+    private static void deferPurchase(Activity activity, Dialog dialog, boolean en,
+                                      boolean changingPlan, @Nullable Package pkg,
+                                      TextView selectedText, TextView otherText,
+                                      ProgressBar selectedProgress) {
+        if (pkg == null || activity.isFinishing() || activity.isDestroyed() || !dialog.isShowing()) return;
+        synchronized (deferredPurchases) {
+            if (deferredPurchases.containsKey(dialog)) return;
+            DeferredPurchase deferred = new DeferredPurchase(activity, dialog, pkg, en,
+                    changingPlan, selectedText, otherText, selectedProgress);
+            deferredPurchases.put(dialog, deferred);
+            AgeProtectionManager.addListener(deferred.stateListener);
+            dialog.setOnDismissListener(ignored -> deferred.cancel());
+        }
     }
 
     public static void showActiveMembership(@NonNull Activity activity, @NonNull String lang) {
