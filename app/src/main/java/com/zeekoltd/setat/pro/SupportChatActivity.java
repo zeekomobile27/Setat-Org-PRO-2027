@@ -84,9 +84,19 @@ public class SupportChatActivity extends AppCompatActivity {
         }
     }
 
+    private boolean chatInitialized;
+    private boolean chatOpeningPending;
+    private ValueEventListener ageProtectedBanListener;
+    private com.google.firebase.database.Query ageProtectedMessagesQuery;
+    private ChildEventListener ageProtectedMessagesListener;
+    private final Runnable ageAccessListener = () -> {
+        if (chatInitialized && !AgeProtectionManager.allowsCommercialFeatures() && !isFinishing()) finish();
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AgeProtectionManager.addListener(ageAccessListener);
         applyLanguage();
         EdgeToEdgeHelper.enable(getWindow());
         setContentView(R.layout.activity_support_chat);
@@ -97,7 +107,21 @@ public class SupportChatActivity extends AppCompatActivity {
         chatPartnerName = getIntent().getStringExtra("partner_name");
         chatPartnerImage = getIntent().getStringExtra("partner_image");
         
+        // A cold notification can start this Activity before the Play response is ready.
+        if (AgeProtectionManager.allowsCommercialFeatures()) openProtectedChat();
+        else if (!AgeProtectionManager.isChecking()) { AgeProtectionManager.showRestriction(this); finish(); }
+    }
+
+    private void openProtectedChat() {
+        if (isFinishing() || isDestroyed() || chatInitialized) return;
+        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+            AgeProtectionManager.showRestriction(this);
+            finish();
+            return;
+        }
+        chatInitialized = true;
         initializeChat();
+        if (!isFinishing()) currentActiveRoom = roomUid;
     }
 
     private void initializeChat() {
@@ -299,9 +323,10 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void checkBanStatus() {
-        banRef.addValueEventListener(new ValueEventListener() {
+        ageProtectedBanListener = banRef.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(DataSnapshot snapshot) {
+                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
                 Boolean isBanned = snapshot.getValue(Boolean.class);
                 View blurBottomBar = findViewById(R.id.blurBottomBar);
                 
@@ -341,6 +366,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void sendMessage() {
+        if (!AgeProtectionManager.allowsCommercialFeatures()) { AgeProtectionManager.showRestriction(this); return; }
         FirebaseUser user = mAuth.getCurrentUser();
         if (user == null) {
             Toast.makeText(this, tr("الرجاء تسجيل الدخول", "Please login"), Toast.LENGTH_SHORT).show();
@@ -456,6 +482,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void resetUnreadCount() {
+        if (metadataRef == null || !AgeProtectionManager.allowsCommercialFeatures()) return;
         if (isAdmin) {
             metadataRef.child("unreadCountAdmin").setValue(0);
         } else {
@@ -464,9 +491,11 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void loadMessagesWithWelcome() {
-        chatRef.limitToLast(100).addChildEventListener(new ChildEventListener() {
+        ageProtectedMessagesQuery = chatRef.limitToLast(100);
+        ageProtectedMessagesListener = ageProtectedMessagesQuery.addChildEventListener(new ChildEventListener() {
             @Override
             public void onChildAdded(DataSnapshot snapshot, String previousChildName) {
+                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
                 SupportChatMessage msg = snapshot.getValue(SupportChatMessage.class);
                 if (msg != null) {
                     msg.messageId = snapshot.getKey();
@@ -503,6 +532,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void sendWelcomeMessage() {
+        if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
         String welcomeTextAr = "مرحباً بك\nكيف يمكنني مساعدتك؟";
         String welcomeTextEn = "Welcome\nHow can I help you?";
 
@@ -598,6 +628,18 @@ public class SupportChatActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (isFinishing()) return;
+        if (!chatInitialized && AgeProtectionManager.isChecking()) {
+            if (!chatOpeningPending) {
+                chatOpeningPending = true;
+                AgeProtectionManager.whenSettled(() -> {
+                    chatOpeningPending = false;
+                    openProtectedChat();
+                });
+            }
+            return;
+        }
+        if (!chatInitialized || !AgeProtectionManager.allowsCommercialFeatures()) { finish(); return; }
         resetUnreadCount();
         currentActiveRoom = roomUid; // تسجيل الدخول للمحادثة
         if (yandexAdsHelper != null) yandexAdsHelper.onResume();
@@ -612,6 +654,10 @@ public class SupportChatActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        AgeProtectionManager.removeListener(ageAccessListener);
+        if (banRef != null && ageProtectedBanListener != null) banRef.removeEventListener(ageProtectedBanListener);
+        if (ageProtectedMessagesQuery != null && ageProtectedMessagesListener != null)
+            ageProtectedMessagesQuery.removeEventListener(ageProtectedMessagesListener);
         if (emojiPopup != null && isEmojiShowing) {
             emojiPopup.dismiss();
             isEmojiShowing = false;

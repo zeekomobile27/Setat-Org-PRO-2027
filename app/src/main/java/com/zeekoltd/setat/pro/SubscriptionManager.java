@@ -228,8 +228,9 @@ public final class SubscriptionManager {
 
     public void purchaseSubscriptionPackage(@NonNull Activity activity, @NonNull Package pkg,
                                             @NonNull PurchaseResultListener callback) {
-        ensureInitialized();
         if (activity.isFinishing() || activity.isDestroyed()) return;
+        if (!AgeProtectionManager.allowsCommercialFeatures()) { callback.onUnavailable(); return; }
+        ensureInitialized();
         if (!initialized) { callback.onUnavailable(); return; }
         Purchases.getSharedInstance().purchasePackage(activity, pkg, new PurchaseCallback() {
             @Override public void onCompleted(@Nullable StoreTransaction transaction, @NonNull CustomerInfo customerInfo) {

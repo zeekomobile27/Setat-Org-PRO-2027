@@ -57,7 +57,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.google.firebase.FirebaseApp;
-import com.google.firebase.analytics.FirebaseAnalytics;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.GoogleAuthProvider;
@@ -212,6 +211,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showSmartDialogUi(String title, String message, String actionType, String actionValue, String version) {
+        // Remote popups may contain promotional text or external links.
+        if (AgeProtectionManager.isChecking()) {
+            AgeProtectionManager.whenSettled(() -> {
+                if (!isFinishing() && !isDestroyed() && AgeProtectionManager.allowsCommercialFeatures())
+                    showSmartDialogUi(title, message, actionType, actionValue, version);
+            });
+            return;
+        }
+        if (!AgeProtectionManager.allowsCommercialFeatures()) return;
         if (currentSmartDialog != null && currentSmartDialog.isShowing()) return; 
 
         final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
@@ -1296,6 +1304,10 @@ public class MainActivity extends AppCompatActivity {
     }
     
     public void showLoadingAndNavigate() {
+        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+            AgeProtectionManager.showRestriction(this);
+            return;
+        }
         FirebaseUser user = mAuth.getCurrentUser();
         if (user == null) { 
             DialogHelper.showLoginDialog(this, currentLang); 
@@ -1304,6 +1316,7 @@ public class MainActivity extends AppCompatActivity {
         final Dialog loadingDialog = DialogHelper.showLoadingDialog(this, currentLang, tr("جاري تهيئة المحادثة...", "Initializing chat..."));
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             if (loadingDialog != null && loadingDialog.isShowing()) loadingDialog.dismiss();
+            if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
             String uid = user.getUid();
             if (DEV_UID.equals(uid)) navigateWithoutAd(AdminChatsListActivity.class);
             else {
@@ -1324,7 +1337,7 @@ public class MainActivity extends AppCompatActivity {
             if (manager != null) manager.createNotificationChannel(channel);
         }
         
-        FirebaseAnalytics.getInstance(this).setAnalyticsCollectionEnabled(true);
+        // Analytics collection is controlled centrally by MyApplication.
         new Handler(Looper.getMainLooper()).postDelayed(() -> registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
                 ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);

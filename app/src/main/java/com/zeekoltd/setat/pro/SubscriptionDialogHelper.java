@@ -193,6 +193,10 @@ public final class SubscriptionDialogHelper {
                                       boolean changingPlan, @Nullable Package pkg,
                                       TextView selectedText, TextView otherText,
                                       ProgressBar selectedProgress) {
+        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+            AgeProtectionManager.showRestriction(activity);
+            return;
+        }
         if (pkg == null || activity.isFinishing() || activity.isDestroyed()) {
             Toast.makeText(activity, en ? "Plan is temporarily unavailable. Please try again."
                     : "الخطة غير متاحة مؤقتاً. حاول مرة أخرى.", Toast.LENGTH_LONG).show();

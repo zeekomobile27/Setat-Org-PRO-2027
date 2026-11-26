@@ -27,14 +27,25 @@ public class AdminChatsListActivity extends AppCompatActivity {
     private String currentLang = "ar";
     private SimpleDateFormat timeFormat;
     private ViewGroup appRootView;
+    private ValueEventListener protectedMetadataListener;
+    private final Runnable ageAccessListener = () -> {
+        if (!AgeProtectionManager.allowsCommercialFeatures() && !isFinishing()) finish();
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!AgeProtectionManager.allowsCommercialFeatures()) { finish(); return; }
+        AgeProtectionManager.addListener(ageAccessListener);
         applyLanguage();
         EdgeToEdgeHelper.enable(getWindow());
         setContentView(R.layout.activity_admin_chats);
         initializeAdmin();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (!AgeProtectionManager.allowsCommercialFeatures()) finish();
     }
 
     private void initializeAdmin() {
@@ -86,9 +97,10 @@ public class AdminChatsListActivity extends AppCompatActivity {
     private void setupFrameLayouts() {}
 
     private void loadChatsList() {
-        metadataRef.addValueEventListener(new ValueEventListener() {
+        protectedMetadataListener = metadataRef.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(DataSnapshot snapshot) {
+                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsCommercialFeatures()) return;
                 roomsList.clear();
                 int totalUnread = 0;
 
@@ -137,6 +149,12 @@ public class AdminChatsListActivity extends AppCompatActivity {
             @Override
             public void onCancelled(DatabaseError error) {}
         });
+    }
+
+    @Override protected void onDestroy() {
+        AgeProtectionManager.removeListener(ageAccessListener);
+        if (metadataRef != null && protectedMetadataListener != null) metadataRef.removeEventListener(protectedMetadataListener);
+        super.onDestroy();
     }
 
     private class AdminChatsAdapter extends RecyclerView.Adapter<AdminChatsAdapter.ViewHolder> {
