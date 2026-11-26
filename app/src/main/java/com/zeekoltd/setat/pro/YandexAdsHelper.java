@@ -314,7 +314,7 @@ public class YandexAdsHelper {
     public boolean isInterstitialReady() { return !commercialAdsBlocked() && isInterstitialLoaded && mInterstitialAd != null; }
 
     private void startRewardedAdLoad() {
-        if (commercialAdsBlocked()) { dispatchRewardedActionOnce(); return; }
+        if (commercialAdsBlocked()) { handleBlockedRewardedRequest(); return; }
         // Rewarded requests are permitted only while the user is waiting after tapping Watch Ad.
         if (!waitingForRewardedAd) return;
         if (!isSdkInitialized) {
@@ -382,13 +382,8 @@ public class YandexAdsHelper {
 
     public void showRewardedAd(OnRewardEarnedListener rewardListener) {
         if (commercialAdsBlocked()) {
-            String url = pendingUrlAfterAd;
-            pendingUrlAfterAd = "";
-            pendingRewardListener = null;
-            if (currentAdDialog != null) safeDismissDialog(currentAdDialog);
-            currentAdDialog = null; isShowingAdDialog = false;
-            if (rewardListener != null) rewardListener.onRewardEarned(url == null ? "" : url);
-            else if (url != null && !url.trim().isEmpty()) openDownloadUrl(url);
+            pendingRewardListener = rewardListener;
+            handleBlockedRewardedRequest();
             return;
         }
         if (isShowingRewardedAd || isDialogLoading) return;
@@ -419,7 +414,7 @@ public class YandexAdsHelper {
     }
 
     private void presentLoadedRewardedAd() {
-        if (commercialAdsBlocked()) { dispatchRewardedActionOnce(); return; }
+        if (commercialAdsBlocked()) { handleBlockedRewardedRequest(); return; }
         Activity activity = getActivity();
         RewardedAd ad = mRewardedAd;
         if (activity == null || !isActivityValid() || ad == null || !isRewardLoaded || isShowingRewardedAd) {
@@ -436,9 +431,11 @@ public class YandexAdsHelper {
         isShowingRewardedAd = true;
         rewardEarnedForCurrentAd = false;
         rewardedActionDispatched = false;
+        final long showGeneration = rewardedRequestGeneration;
         ad.setAdEventListener(new RewardedAdEventListener() {
             @Override public void onAdShown() {
                 handler.post(() -> {
+                    if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd) return;
                     isShowingRewardedAd = true;
                     if (mRewardedAd == ad) mRewardedAd = null;
                     isRewardLoaded = false;
@@ -448,6 +445,7 @@ public class YandexAdsHelper {
 
             @Override public void onAdFailedToShow(@NonNull AdError error) {
                 handler.post(() -> {
+                    if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd) return;
                     lastRewardedFailAtMs = System.currentTimeMillis();
                     android.util.Log.e("YandexAds", "Rewarded failed to show: " + error.getDescription());
                     clearRewarded(ad);
@@ -460,14 +458,19 @@ public class YandexAdsHelper {
             }
 
             @Override public void onAdDismissed() {
-                handler.post(() -> finishRewardedAd(ad));
+                handler.post(() -> {
+                    if (showGeneration == rewardedRequestGeneration && isShowingRewardedAd) finishRewardedAd(ad);
+                });
             }
 
             @Override public void onAdClicked() { }
             @Override public void onAdImpression(@Nullable ImpressionData data) { }
             @Override public void onRewarded(@NonNull Reward reward) {
                 // Keep the download action pending until the fullscreen ad has fully closed.
-                handler.post(() -> rewardEarnedForCurrentAd = true);
+                handler.post(() -> {
+                    if (showGeneration == rewardedRequestGeneration && isShowingRewardedAd)
+                        rewardEarnedForCurrentAd = true;
+                });
             }
         });
 
@@ -486,37 +489,48 @@ public class YandexAdsHelper {
 
     private void finishRewardedAd(RewardedAd ad) {
         final boolean earned = rewardEarnedForCurrentAd;
-        rewardEarnedForCurrentAd = false;
+        final OnRewardEarnedListener listener = pendingRewardListener;
+        final String url = pendingUrlAfterAd;
+        final Activity owner = getActivity();
+        final long generation = rewardedRequestGeneration;
+        pendingRewardListener = null;
+        pendingUrlAfterAd = "";
         clearRewarded(ad);
         isShowingRewardedAd = false;
         dismissAdLoadingDialog();
         dismissCurrentAdPrompt();
         if (earned) {
             handler.postDelayed(() -> {
-                if (isActivityValid()) {
-                    dispatchRewardedActionOnce();
-                } else {
-                    pendingRewardListener = null;
-                    pendingUrlAfterAd = "";
+                if (instance == this && generation == rewardedRequestGeneration
+                        && owner == getActivity() && isActivityValid()
+                        && (SubscriptionManager.getInstance().isProActive()
+                            || AgeProtectionManager.allowsCommercialFeatures())) {
+                    deliverAuthorizedDownload(listener, url);
                 }
             }, 150L);
-        } else {
-            // A dismissed ad without a reward must never unlock the requested download.
-            pendingRewardListener = null;
-            pendingUrlAfterAd = "";
         }
     }
 
-    private void dispatchRewardedActionOnce() {
-        if (rewardedActionDispatched) return;
-        rewardedActionDispatched = true;
+    // Blocking ads is never a reward. Only the independently verified VIP entitlement
+    // can bypass the ad, and only for the currently requested content.
+    private void handleBlockedRewardedRequest() {
         OnRewardEarnedListener listener = pendingRewardListener;
         String url = pendingUrlAfterAd;
-        pendingRewardListener = null;
-        pendingUrlAfterAd = "";
-        if (listener == null || url == null || url.trim().isEmpty()) return;
+        boolean vip = SubscriptionManager.getInstance().isProActive();
+        dismissAdDialog();
+        destroyRewarded();
+        if (vip && isActivityValid()) {
+            deliverAuthorizedDownload(listener, url);
+        } else if (isActivityValid()) {
+            AgeProtectionManager.showRestriction(getActivity());
+        }
+    }
+
+    private void deliverAuthorizedDownload(OnRewardEarnedListener listener, String url) {
+        if (url == null || url.trim().isEmpty()) return;
         try {
-            listener.onRewardEarned(url);
+            if (listener != null) listener.onRewardEarned(url);
+            else openDownloadUrl(url);
         } catch (RuntimeException error) {
             android.util.Log.e("YandexAds", "Rewarded action failed", error);
         }
@@ -697,15 +711,21 @@ public class YandexAdsHelper {
             });
             return;
         }
-        if (commercialAdsBlocked()) {
+        if (SubscriptionManager.getInstance().isProActive()) {
             if (rewardListener != null) rewardListener.onRewardEarned(url == null ? "" : url);
             else openDownloadUrl(url);
+            return;
+        }
+        if (!AgeProtectionManager.allowsCommercialFeatures()) {
+            Activity owner = getActivity();
+            if (owner != null && isActivityValid()) AgeProtectionManager.showRestriction(owner);
             return;
         }
         Activity activity = getActivity();
         if (activity == null || !isActivityValid()) return;
         if (isShowingAdDialog || isShowingRewardedAd || isDialogLoading) return;
 
+        rewardedRequestGeneration++;
         isShowingAdDialog = true;
         pendingUrlAfterAd = url;
         this.pendingRewardListener = rewardListener;

@@ -42,6 +42,12 @@ public final class AgeProtectionManager {
     private static final long ATTEMPT_TIMEOUT_MS = 5_000L;
     private static final long RETRY_DELAY_MS = 1_000L;
     private static final long RECOVERY_DELAY_MS = 30_000L;
+    // Only an already-confirmed non-mandatory result may survive a short technical
+    // refresh failure. No persistent age cache and no fallback to ADULT.
+    private static final long APPLICABILITY_GRACE_MS = 120_000L;
+    private static long lastNonMandatoryResult;
+    private static boolean mandatorySeen;
+    private static Runnable applicabilityExpiry;
 
     private AgeProtectionManager() { }
 
@@ -84,7 +90,11 @@ public final class AgeProtectionManager {
                 && SystemClock.elapsedRealtime() - lastFinished < 30_000L) return;
         cancelRetry();
         attempts = 0;
-        if (allowsCommercialFeatures()) updateState(State.CHECKING);
+        if (!canReuseNonMandatory()) {
+            if (allowsCommercialFeatures()) updateState(State.CHECKING);
+        } else {
+            scheduleApplicabilityExpiry();
+        }
         startAttempt(activity);
     }
 
@@ -102,15 +112,22 @@ public final class AgeProtectionManager {
                     if (!current(request)) return;
                     if (result.features() == null) { handleFailure(request, null, activity); return; }
                     if (!result.features().contains(ApplicableAgeFeature.MANDATORY_SHARING)) {
+                        mandatorySeen = false;
+                        lastNonMandatoryResult = SystemClock.elapsedRealtime();
+                        scheduleApplicabilityExpiry();
                         // No mandatory sharing is not proof of adulthood. Never override a known restriction.
                         finish(request, lastRestriction != null ? lastRestriction : State.NOT_REQUIRED, activity);
                         return;
                     }
-                    // If applicability has changed, an earlier non-mandatory result no longer permits access.
+                    // An explicit mandatory result immediately cancels the grace period.
+                    mandatorySeen = true;
+                    lastNonMandatoryResult = 0;
+                    cancelApplicabilityExpiry();
                     if (allowsCommercialFeatures()) updateState(State.CHECKING);
                     Activity owner = activeActivity();
                     if (owner == null) { handleFailure(request, null, activity); return; }
                     try {
+                        restartTimeout(request, owner, 60_000L);
                         manager.requestAgeSignalsAccess(AgeSignalsAccessRequest.builder().setActivity(owner).build())
                             .addOnSuccessListener(access -> {
                                 if (!current(request)) return;
@@ -124,6 +141,7 @@ public final class AgeProtectionManager {
                                     finish(request, State.UNKNOWN, owner); return;
                                 }
                                 try {
+                                    restartTimeout(request, owner, ATTEMPT_TIMEOUT_MS);
                                     manager.checkAgeSignals(AgeSignalsRequest.builder().build())
                                         .addOnSuccessListener(signal -> {
                                             if (!current(request)) return;
@@ -142,6 +160,36 @@ public final class AgeProtectionManager {
                 })
                 .addOnFailureListener(error -> handleFailure(request, error, activity));
         } catch (RuntimeException error) { handleFailure(request, error, activity); }
+    }
+
+    private static void restartTimeout(int request, Activity owner, long delay) {
+        clearTimeout();
+        timeout = () -> handleFailure(request, null, owner);
+        MAIN.postDelayed(timeout, delay);
+    }
+
+    private static boolean canReuseNonMandatory() {
+        return !mandatorySeen && lastRestriction == null && lastNonMandatoryResult != 0
+                && SystemClock.elapsedRealtime() - lastNonMandatoryResult < APPLICABILITY_GRACE_MS;
+    }
+
+    private static void cancelApplicabilityExpiry() {
+        if (applicabilityExpiry != null) MAIN.removeCallbacks(applicabilityExpiry);
+        applicabilityExpiry = null;
+    }
+
+    private static void scheduleApplicabilityExpiry() {
+        cancelApplicabilityExpiry();
+        if (!canReuseNonMandatory()) return;
+        // A normal confirmed result does not expire mid-session. If a refresh failed,
+        // the short grace ends even when no further lifecycle event occurs.
+        applicabilityExpiry = () -> {
+            applicabilityExpiry = null;
+            if ((technicalFailure || inFlight) && state == State.NOT_REQUIRED
+                    && !canReuseNonMandatory()) updateState(State.UNKNOWN);
+        };
+        MAIN.postDelayed(applicabilityExpiry, Math.max(1L, APPLICABILITY_GRACE_MS
+                - (SystemClock.elapsedRealtime() - lastNonMandatoryResult)));
     }
 
     static boolean isRetryable(Throwable error) {
@@ -177,8 +225,9 @@ public final class AgeProtectionManager {
                 retry = null;
                 Activity owner = activeActivity();
                 if (owner == null) {
-                    finish(generation, State.UNKNOWN, activity);
+                    finish(generation, canReuseNonMandatory() ? State.NOT_REQUIRED : State.UNKNOWN, activity);
                     technicalFailure = true;
+                    scheduleApplicabilityExpiry();
                     scheduleRecovery();
                     return;
                 }
@@ -187,9 +236,19 @@ public final class AgeProtectionManager {
             MAIN.postDelayed(retry, RETRY_DELAY_MS);
             return;
         }
-        finish(request, State.UNKNOWN, activity);
+        // Do not infer adulthood or non-mandatory sharing from an error. Preserve
+        // only a recent successful non-mandatory result during a transient error.
+        if (error instanceof AgeSignalsException) {
+            android.util.Log.w("AgeProtection", "Age API error code: " + ((AgeSignalsException) error).getErrorCode());
+        } else {
+            android.util.Log.w("AgeProtection", "Age API request did not complete");
+        }
+        finish(request, retryable && canReuseNonMandatory() ? State.NOT_REQUIRED : State.UNKNOWN, activity);
         technicalFailure = retryable;
-        if (retryable) scheduleRecovery();
+        if (retryable) {
+            scheduleApplicabilityExpiry();
+            scheduleRecovery();
+        }
     }
 
     // One bounded recovery batch while the app stays open. A new foreground entry can retry again.
