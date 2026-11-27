@@ -464,12 +464,12 @@ public final class AgeProtectionManager {
         }
         boolean en = isEnglish(activity);
         LinearLayout content = verticalContainer(activity);
-        View retryButton = dialogButton(activity, content, en ? "Check with Google Play" : "التحقق عبر Google Play");
+        View retryButton = dialogButton(activity, content, en ? "Check again" : "إعادة التحقق");
         View closeButton = dialogButton(activity, content, en ? "Close" : "إغلاق");
         String message;
         if (state == State.AGE_NOT_SHARED) message = en
-                ? "Google Play did not share age information. Restricted features stay unavailable until the age-sharing choice is changed in Google Play."
-                : "لم يشارك Google Play معلومات العمر. تبقى الميزات المقيّدة غير متاحة حتى تغيير خيار مشاركة العمر في Google Play.";
+                ? "Google Play has not shared an age range. This does not mean you are underage. Checking again may return the same result. You can still use the basic musical features."
+                : "لم يشارك Google Play الفئة العمرية. هذا لا يعني أنك قاصر. قد تعيد المحاولة النتيجة نفسها. يمكنك متابعة استخدام وظائف العزف الأساسية.";
         else if (state == State.VERIFICATION_REQUIRED) message = en
                 ? "Google Play requires age verification. Complete it in Google Play, then return and check again."
                 : "يتطلب Google Play التحقق من العمر. أكمله في Google Play ثم عُد وأعد التحقق.";
@@ -483,9 +483,50 @@ public final class AgeProtectionManager {
         Dialog dialog = createAgeDialog(activity, content,
                 en ? "Age information" : "معلومات العمر", message);
         trackDialog(activity, dialog);
-        retryButton.setOnClickListener(v -> { dialog.dismiss(); clearTrackedDialog(dialog); refresh(activity, true); });
+        retryButton.setOnClickListener(v -> {
+            dialog.dismiss();
+            clearTrackedDialog(dialog);
+            retryWithFeedback(activity);
+        });
         closeButton.setOnClickListener(v -> dialog.dismiss());
         dialog.show();
+    }
+
+    // A Play access request does not necessarily show UI. Report its outcome
+    // without changing eligibility, sharing choices or parental decisions.
+    private static void retryWithFeedback(Activity activity) {
+        if (!isAgeUiReady(activity)) return;
+        final boolean en = isEnglish(activity);
+        final Context app = activity.getApplicationContext();
+        Toast.makeText(app, en ? "Checking age information…" : "جارٍ إعادة التحقق من معلومات العمر…",
+                Toast.LENGTH_SHORT).show();
+        refresh(activity, true);
+        whenSettled(() -> MAIN.post(() -> {
+            if (activeActivity() == null) return;
+            State result = state;
+            String message;
+            if (result == State.ADULT) {
+                message = en ? "Age information confirmed." : "تم تأكيد الفئة العمرية.";
+            } else if (result == State.AGE_NOT_SHARED) {
+                message = en ? "Google Play still has not shared an age range."
+                        : "لم يشارك Google Play الفئة العمرية حتى الآن.";
+            } else if (result == State.VERIFICATION_REQUIRED) {
+                message = en ? "Google Play requires further verification."
+                        : "يتطلب Google Play استكمال التحقق الرسمي.";
+            } else if (result == State.CHECKING) {
+                message = en ? "Age check is not complete yet." : "لم يكتمل التحقق من العمر بعد.";
+            } else if (result == State.UNKNOWN || result == State.STORE_UNAVAILABLE) {
+                message = failureMessage(en);
+            } else if (result == State.LOCAL_SCREEN_REQUIRED) {
+                message = en ? "Additional age information is required."
+                        : "يلزم استكمال معلومات العمر.";
+            } else if (result == State.NOT_REQUIRED) {
+                message = en ? "Age screening completed." : "اكتمل تقييم العمر.";
+            } else {
+                message = en ? "Age protection remains active." : "لا تزال الحماية العمرية سارية.";
+            }
+            Toast.makeText(app, message, Toast.LENGTH_LONG).show();
+        }));
     }
 
     private static void showLocalScreen(Activity activity, boolean manual) {
