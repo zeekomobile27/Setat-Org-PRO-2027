@@ -18,7 +18,6 @@ import com.google.android.play.agesignals.model.AgeRangeSource;
 import com.google.android.play.agesignals.model.AgeSignalsErrorCode;
 import com.google.android.play.agesignals.model.AgeSignalsStatus;
 import com.google.android.play.agesignals.model.ApplicableAgeFeature;
-import com.google.android.play.agesignals.model.ApplicableAgeFeaturesResult;
 import com.google.android.play.agesignals.model.SignificantChangeStatus;
 import com.google.android.play.agesignals.testing.FakeAgeSignalsManager;
 import com.google.android.gms.tasks.Tasks;
