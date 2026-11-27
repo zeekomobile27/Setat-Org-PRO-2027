@@ -1,5 +1,6 @@
 package com.zeekoltd.setat.pro;
 
+import android.app.Activity;
 import android.content.Context;
 import android.widget.FrameLayout;
 import android.content.Intent;

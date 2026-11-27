@@ -108,8 +108,8 @@ public class YandexAdsHelper {
                 || ageState == AgeProtectionManager.State.APPROVAL_RESTRICTED
                 || ageState == AgeProtectionManager.State.LOCAL_SCREEN_CANCELLED) cancelPendingAgeDownload();
         else resumePendingAgeDownloadIfReady();
-        if (ageState == AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED && pendingAgeDownload != null
-                && pendingAgeOwnerResumed && isActivityValid()) {
+        if (ageState == AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED && this.pendingAgeDownload != null
+                && this.pendingAgeOwnerResumed && isActivityValid()) {
             AgeProtectionManager.showRestriction(getActivity());
         }
         if (!AgeProtectionManager.allowsAds()) {
