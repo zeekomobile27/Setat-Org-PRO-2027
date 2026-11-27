@@ -65,9 +65,12 @@ public class MyApplication extends Application {
             @Override public void onActivityCreated(@NonNull Activity activity, @Nullable Bundle savedInstanceState) {
                 updateResources(activity); // ضمان تطبيق الخط فور إنشاء أي شاشة
             }
+            @Override public void onActivityStarted(@NonNull Activity activity) { }
             @Override public void onActivityResumed(@NonNull Activity activity) {
                 if (isOwnActivity(activity)) updatePrivacyCollection();
             }
+            @Override public void onActivityPaused(@NonNull Activity activity) { }
+            @Override public void onActivityStopped(@NonNull Activity activity) { }
             @Override public void onActivitySaveInstanceState(@NonNull Activity activity, @NonNull Bundle outState) {}
             @Override public void onActivityDestroyed(@NonNull Activity activity) {}
         });
