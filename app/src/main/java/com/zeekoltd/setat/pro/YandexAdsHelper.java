@@ -53,11 +53,6 @@ public class YandexAdsHelper {
     public static YandexAdsHelper getInstance(Activity activity) {
         if (instance == null) instance = new YandexAdsHelper(activity);
         else {
-            Activity previous = instance.getActivity();
-            if (instance.pendingAgeDownload != null && previous != null
-                    && previous.isChangingConfigurations() && previous.getClass() == activity.getClass()) {
-                instance.pendingAgeDownload.owner = new WeakReference<>(activity);
-            }
             instance.activityRef = new WeakReference<>(activity);
             instance.density = activity.getResources().getDisplayMetrics().density;
         }
