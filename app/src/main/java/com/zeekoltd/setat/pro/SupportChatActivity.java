@@ -1,6 +1,5 @@
 package com.zeekoltd.setat.pro;
 
-import android.app.Activity;
 import android.content.Context;
 import android.widget.FrameLayout;
 import android.content.Intent;
@@ -86,18 +85,13 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private boolean chatInitialized;
-    private boolean chatOpeningPending;
-    private ValueEventListener ageProtectedBanListener;
-    private com.google.firebase.database.Query ageProtectedMessagesQuery;
-    private ChildEventListener ageProtectedMessagesListener;
-    private final Runnable ageAccessListener = () -> {
-        if (chatInitialized && !AgeProtectionManager.allowsChats() && !isFinishing()) finish();
-    };
+    private ValueEventListener banListener;
+    private com.google.firebase.database.Query messagesQuery;
+    private ChildEventListener messagesListener;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        AgeProtectionManager.addListener(ageAccessListener);
         applyLanguage();
         EdgeToEdgeHelper.enable(getWindow());
         setContentView(R.layout.activity_support_chat);
@@ -108,18 +102,11 @@ public class SupportChatActivity extends AppCompatActivity {
         chatPartnerName = getIntent().getStringExtra("partner_name");
         chatPartnerImage = getIntent().getStringExtra("partner_image");
         
-        // A cold notification can start this Activity before the Play response is ready.
-        if (AgeProtectionManager.allowsChats()) openProtectedChat();
-        else if (!AgeProtectionManager.isChecking()) { AgeProtectionManager.showRestriction(this); finish(); }
+        openSupportChat();
     }
 
-    private void openProtectedChat() {
+    private void openSupportChat() {
         if (isFinishing() || isDestroyed() || chatInitialized) return;
-        if (!AgeProtectionManager.allowsChats()) {
-            AgeProtectionManager.showRestriction(this);
-            finish();
-            return;
-        }
         chatInitialized = true;
         initializeChat();
         if (!isFinishing()) currentActiveRoom = roomUid;
@@ -331,10 +318,10 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void checkBanStatus() {
-        ageProtectedBanListener = banRef.addValueEventListener(new ValueEventListener() {
+        banListener = banRef.addValueEventListener(new ValueEventListener() {
             @Override
             public void onDataChange(DataSnapshot snapshot) {
-                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
+                if (isFinishing() || isDestroyed()) return;
                 Boolean isBanned = snapshot.getValue(Boolean.class);
                 View blurBottomBar = findViewById(R.id.blurBottomBar);
                 
@@ -374,8 +361,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void sendMessage() {
-        if (!AgeProtectionManager.allowsChats()) { AgeProtectionManager.showRestriction(this); return; }
-        FirebaseUser user = mAuth.getCurrentUser();
+                FirebaseUser user = mAuth.getCurrentUser();
         if (user == null) {
             Toast.makeText(this, tr("الرجاء تسجيل الدخول", "Please login"), Toast.LENGTH_SHORT).show();
             return;
@@ -490,7 +476,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void resetUnreadCount() {
-        if (metadataRef == null || !AgeProtectionManager.allowsChats()) return;
+        if (metadataRef == null) return;
         if (isAdmin) {
             metadataRef.child("unreadCountAdmin").setValue(0);
         } else {
@@ -499,11 +485,11 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void loadMessagesWithWelcome() {
-        ageProtectedMessagesQuery = chatRef.limitToLast(100);
-        ageProtectedMessagesListener = ageProtectedMessagesQuery.addChildEventListener(new ChildEventListener() {
+        messagesQuery = chatRef.limitToLast(100);
+        messagesListener = messagesQuery.addChildEventListener(new ChildEventListener() {
             @Override
             public void onChildAdded(DataSnapshot snapshot, String previousChildName) {
-                if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
+                if (isFinishing() || isDestroyed()) return;
                 SupportChatMessage msg = snapshot.getValue(SupportChatMessage.class);
                 if (msg != null) {
                     msg.messageId = snapshot.getKey();
@@ -540,7 +526,7 @@ public class SupportChatActivity extends AppCompatActivity {
     }
 
     private void sendWelcomeMessage() {
-        if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
+        if (isFinishing() || isDestroyed()) return;
         String welcomeTextAr = "مرحباً بك\nكيف يمكنني مساعدتك؟";
         String welcomeTextEn = "Welcome\nHow can I help you?";
 
@@ -637,17 +623,7 @@ public class SupportChatActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (isFinishing()) return;
-        if (!chatInitialized && AgeProtectionManager.isChecking()) {
-            if (!chatOpeningPending) {
-                chatOpeningPending = true;
-                AgeProtectionManager.whenSettled(() -> {
-                    chatOpeningPending = false;
-                    openProtectedChat();
-                });
-            }
-            return;
-        }
-        if (!chatInitialized || !AgeProtectionManager.allowsChats()) { finish(); return; }
+        if (!chatInitialized) { finish(); return; }
         resetUnreadCount();
         currentActiveRoom = roomUid; // تسجيل الدخول للمحادثة
         if (yandexAdsHelper != null) yandexAdsHelper.onResume();
@@ -662,10 +638,9 @@ public class SupportChatActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        AgeProtectionManager.removeListener(ageAccessListener);
-        if (banRef != null && ageProtectedBanListener != null) banRef.removeEventListener(ageProtectedBanListener);
-        if (ageProtectedMessagesQuery != null && ageProtectedMessagesListener != null)
-            ageProtectedMessagesQuery.removeEventListener(ageProtectedMessagesListener);
+        if (banRef != null && banListener != null) banRef.removeEventListener(banListener);
+        if (messagesQuery != null && messagesListener != null)
+            messagesQuery.removeEventListener(messagesListener);
         if (emojiPopup != null && isEmojiShowing) {
             emojiPopup.dismiss();
             isEmojiShowing = false;

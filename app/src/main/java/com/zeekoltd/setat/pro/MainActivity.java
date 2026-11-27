@@ -211,15 +211,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showSmartDialogUi(String title, String message, String actionType, String actionValue, String version) {
-        // Remote popups may contain promotional text or external links.
-        if (AgeProtectionManager.isChecking()) {
-            AgeProtectionManager.whenSettled(() -> {
-                if (!isFinishing() && !isDestroyed() && AgeProtectionManager.allowsAds())
-                    showSmartDialogUi(title, message, actionType, actionValue, version);
-            });
-            return;
-        }
-        if (!AgeProtectionManager.allowsAds()) return;
         if (currentSmartDialog != null && currentSmartDialog.isShowing()) return; 
 
         final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
@@ -1304,10 +1295,6 @@ public class MainActivity extends AppCompatActivity {
     }
     
     public void showLoadingAndNavigate() {
-        if (!AgeProtectionManager.allowsChats()) {
-            AgeProtectionManager.showRestriction(this);
-            return;
-        }
         FirebaseUser user = mAuth.getCurrentUser();
         if (user == null) { 
             DialogHelper.showLoginDialog(this, currentLang); 
@@ -1316,7 +1303,7 @@ public class MainActivity extends AppCompatActivity {
         final Dialog loadingDialog = DialogHelper.showLoadingDialog(this, currentLang, tr("جاري تهيئة المحادثة...", "Initializing chat..."));
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             if (loadingDialog != null && loadingDialog.isShowing()) loadingDialog.dismiss();
-            if (isFinishing() || isDestroyed() || !AgeProtectionManager.allowsChats()) return;
+            if (isFinishing() || isDestroyed()) return;
             String uid = user.getUid();
             if (DEV_UID.equals(uid)) navigateWithoutAd(AdminChatsListActivity.class);
             else {

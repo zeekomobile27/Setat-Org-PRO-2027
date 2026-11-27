@@ -108,8 +108,6 @@ public class ProfileDialogHelper {
         
         View btnRateApp = dialog.findViewById(R.id.dialogBtnRateApp);
         TextView tvRateApp = dialog.findViewById(R.id.dialogTvRateApp);
-        View btnAgeInfo = dialog.findViewById(R.id.dialogBtnAgeInfo);
-        TextView tvAgeInfo = dialog.findViewById(R.id.dialogTvAgeInfo);
         View btnLogout = dialog.findViewById(R.id.dialogBtnLogout);
         TextView tvLogout = dialog.findViewById(R.id.dialogTvLogout);
         View btnAdPrivacy = dialog.findViewById(R.id.dialogBtnAdPrivacy);
@@ -132,7 +130,6 @@ public class ProfileDialogHelper {
         tvPrivacy.setText(activity.tr("الخصوصية", "Privacy"));
         tvAbout.setText(activity.tr("حول التطبيق", "About"));
         tvRateApp.setText(activity.tr("تقييم التطبيق", "Rate app"));
-        tvAgeInfo.setText(activity.tr("تحديد العمر", "Age information"));
         tvLogout.setText(activity.tr("تسجيل الخروج", "Logout"));
         if (tvAdPrivacy != null) tvAdPrivacy.setText(activity.tr("سياسة خصوصية الإعلانات", "Ads privacy policy"));
         tvDeleteAccount.setText(activity.tr("حذف الحساب نهائياً", "Delete Account Permanently"));
@@ -148,10 +145,6 @@ public class ProfileDialogHelper {
         }
 
         btnBack.setOnClickListener(v -> dialog.dismiss());
-        btnAgeInfo.setOnClickListener(v -> {
-            dialog.dismiss();
-            AgeProtectionManager.showManualAgeDialog(activity);
-        });
         btnRateApp.setOnClickListener(v -> {
             String pkg = activity.getPackageName();
             try {

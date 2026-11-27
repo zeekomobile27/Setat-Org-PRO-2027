@@ -17,20 +17,20 @@ import io.appmetrica.analytics.AppMetricaConfig;
 public class MyApplication extends Application {
 
     private boolean metricaStarted;
-    private boolean foregroundCheckNeeded = true;
-    private int startedAppActivities;
 
-    private void updateAgePrivacy() {
-        boolean allowed = AgeProtectionManager.allowsAnalytics();
-        FirebaseAnalytics.getInstance(this).setAnalyticsCollectionEnabled(allowed);
-        if (allowed && !metricaStarted) {
+    private void updatePrivacyCollection() {
+        // Analytics follows the accepted privacy policy, independently of age data.
+        boolean consented = getSharedPreferences("app_prefs", MODE_PRIVATE)
+                .getBoolean("privacy_accepted", false);
+        FirebaseAnalytics.getInstance(this).setAnalyticsCollectionEnabled(consented);
+        if (consented && !metricaStarted) {
             AppMetricaConfig config = AppMetricaConfig.newConfigBuilder(
                     "5454e1a6-df0d-4d74-baa4-34d0c1fcb221").build();
             AppMetrica.activate(getApplicationContext(), config);
             AppMetrica.enableActivityAutoTracking(this);
             metricaStarted = true;
         }
-        if (metricaStarted) AppMetrica.setDataSendingEnabled(allowed);
+        if (metricaStarted) AppMetrica.setDataSendingEnabled(consented);
     }
 
     private boolean isOwnActivity(Activity activity) {
@@ -52,8 +52,13 @@ public class MyApplication extends Application {
         FirebaseApp.initializeApp(this);
         SubscriptionManager.getInstance().initialize(this);
 
-        updateAgePrivacy();
-        AgeProtectionManager.addListener(this::updateAgePrivacy);
+        // One-time cleanup of the obsolete local age-screen category from older builds.
+        android.content.SharedPreferences appPrefs = getSharedPreferences("app_prefs", MODE_PRIVATE);
+        if (!appPrefs.getBoolean("legacy_age_category_cleared_v1", false)) {
+            getSharedPreferences("local_age_screen_v1", MODE_PRIVATE).edit().clear().apply();
+            appPrefs.edit().putBoolean("legacy_age_category_cleared_v1", true).apply();
+        }
+        updatePrivacyCollection();
 
         // مراقب دورة حياة الشاشات
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
@@ -61,23 +66,7 @@ public class MyApplication extends Application {
                 updateResources(activity); // ضمان تطبيق الخط فور إنشاء أي شاشة
             }
             @Override public void onActivityResumed(@NonNull Activity activity) {
-                if (isOwnActivity(activity) && !(activity instanceof SplashsctivityActivity)) {
-                    boolean foregroundEntry = foregroundCheckNeeded;
-                    foregroundCheckNeeded = false;
-                    AgeProtectionManager.onActivityResumed(activity, foregroundEntry);
-                }
-            }
-            @Override public void onActivityStarted(@NonNull Activity activity) {
-                if (isOwnActivity(activity)) startedAppActivities++;
-            }
-            @Override public void onActivityPaused(@NonNull Activity activity) {
-                AgeProtectionManager.onActivityPaused(activity);
-            }
-            @Override public void onActivityStopped(@NonNull Activity activity) {
-                if (isOwnActivity(activity) && --startedAppActivities <= 0) {
-                    startedAppActivities = 0;
-                    foregroundCheckNeeded = true;
-                }
+                if (isOwnActivity(activity)) updatePrivacyCollection();
             }
             @Override public void onActivitySaveInstanceState(@NonNull Activity activity, @NonNull Bundle outState) {}
             @Override public void onActivityDestroyed(@NonNull Activity activity) {}

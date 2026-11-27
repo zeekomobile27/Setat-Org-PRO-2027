@@ -42,18 +42,6 @@ public class MyFcmService extends FirebaseMessagingService {
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
-        if (!AgeProtectionManager.allowsChats()) {
-            Map<String, String> protectedData = remoteMessage.getData();
-            String room = protectedData.get("room_uid");
-            // Never display private chat content before checking the current age policy.
-            if (AgeProtectionManager.isChecking() && "chat".equals(protectedData.get("type"))
-                    && room != null && !room.isEmpty()) {
-                boolean en = "en".equals(getSharedPreferences("app_prefs", MODE_PRIVATE).getString("app_language", "ar"));
-                sendSystemNotification(en ? "Support" : "الدعم الفني",
-                        en ? "Open the app to view your support message." : "افتح التطبيق لعرض رسالة الدعم.", room);
-            }
-            return;
-        }
         // 1. النظام القديم: الإشعارات القادمة من لوحة تحكم فايربيس
         if (remoteMessage.getNotification() != null) {
             String title = remoteMessage.getNotification().getTitle();
@@ -82,8 +70,7 @@ public class MyFcmService extends FirebaseMessagingService {
 
                 if (currentActivity != null) {
                     new Handler(Looper.getMainLooper()).post(() -> {
-                        if (AgeProtectionManager.allowsChats())
-                            showInAppGlassNotification(currentActivity, title, body, roomUid);
+                        showInAppGlassNotification(currentActivity, title, body, roomUid);
                     });
                 } else {
                     sendSystemNotification(title, body, roomUid);

@@ -98,45 +98,8 @@ public class YandexAdsHelper {
             initializeSdkAfterSubscriptionCheck();
         }
     };
-    private final Runnable ageListener = () -> {
-        AgeProtectionManager.State ageState = AgeProtectionManager.getState();
-        // CHECKING blocks new requests, but is not a restrictive result. Keep a
-        // running ad and the user's queued action until Play returns fresh data.
-        if (ageState == AgeProtectionManager.State.CHECKING) return;
-        if (ageState == AgeProtectionManager.State.TEEN || ageState == AgeProtectionManager.State.MINOR
-                || ageState == AgeProtectionManager.State.AGE_NOT_SHARED
-                || ageState == AgeProtectionManager.State.APPROVAL_RESTRICTED
-                || ageState == AgeProtectionManager.State.LOCAL_SCREEN_CANCELLED) cancelPendingAgeDownload();
-        else resumePendingAgeDownloadIfReady();
-        if (ageState == AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED && this.pendingAgeDownload != null
-                && this.pendingAgeOwnerResumed && isActivityValid()) {
-            AgeProtectionManager.showRestriction(getActivity());
-        }
-        if (!AgeProtectionManager.allowsAds()) {
-            dismissAdDialog();
-            destroyBanner();
-            destroyInterstitial();
-            destroyRewarded();
-        } else if (!SubscriptionManager.getInstance().isProActive() && isActivityValid()) {
-            Activity owner = getActivity();
-            if (owner instanceof MainActivity) {
-                loadInterstitialAdSilent();
-            } else if (owner instanceof OrgPianoActivity) {
-                // Recover the existing banner slot when the age check resolves after a temporary failure.
-                initialize(() -> {
-                    if (instance != this || getActivity() != owner || !isActivityValid()
-                            || commercialAdsBlocked() || this.mBannerAdView != null) return;
-                    FrameLayout container = owner.findViewById(R.id.adBannerContainer);
-                    if (container != null && container.getChildCount() > 0
-                            && container.getChildAt(0) instanceof ImageView) {
-                        loadBannerAd(container, (ImageView) container.getChildAt(0));
-                    }
-                });
-            }
-        }
-    };
     private static boolean commercialAdsBlocked() {
-        return SubscriptionManager.getInstance().isProActive() || !AgeProtectionManager.allowsAds();
+        return SubscriptionManager.getInstance().isProActive();
     }
     private String currentLang = "ar";
 
@@ -155,24 +118,6 @@ public class YandexAdsHelper {
     private boolean rewardEarnedForCurrentAd;
     private String pendingUrlAfterAd = "";
     private boolean isShowingAdDialog;
-    private static final class PendingAgeDownload {
-        final String url;
-        final OnRewardEarnedListener listener;
-        final AgeDeferredActionGate gate = new AgeDeferredActionGate();
-        WeakReference<Activity> owner;
-        final boolean rewardAlreadyEarned;
-        boolean dispatchScheduled;
-        boolean dispatched;
-        PendingAgeDownload(String url, OnRewardEarnedListener listener, Activity owner,
-                           boolean rewardAlreadyEarned) {
-            this.url = url;
-            this.listener = listener;
-            this.owner = new WeakReference<>(owner);
-            this.rewardAlreadyEarned = rewardAlreadyEarned;
-        }
-    }
-    private PendingAgeDownload pendingAgeDownload;
-    private boolean pendingAgeOwnerResumed;
     private Dialog currentAdDialog;
     private Dialog adErrorDialog;
     private OnRewardEarnedListener pendingRewardListener;
@@ -199,7 +144,6 @@ public class YandexAdsHelper {
         handler = new Handler(Looper.getMainLooper());
         registerRewardedTransitionCallbacks(activity.getApplication());
         SubscriptionManager.getInstance().addStatusListener(subscriptionListener);
-        AgeProtectionManager.addListener(ageListener);
     }
 
     private String tr(String arabic, String english) { return "en".equals(currentLang) ? english : arabic; }
@@ -208,16 +152,6 @@ public class YandexAdsHelper {
     public Activity getActivity() { return activityRef != null ? activityRef.get() : null; }
 
     public void initialize(OnAdsInitializedListener listener) {
-        if (AgeProtectionManager.isChecking() && !SubscriptionManager.getInstance().isProActive()) {
-            Activity owner = getActivity();
-            WeakReference<Activity> ownerRef = new WeakReference<>(owner);
-            AgeProtectionManager.whenSettled(() -> {
-                Activity currentOwner = ownerRef.get();
-                if (instance == this && currentOwner != null && currentOwner == getActivity()
-                        && !currentOwner.isFinishing() && !currentOwner.isDestroyed()) initialize(listener);
-            });
-            return;
-        }
         if (listener != null) pendingInitTasks.add(listener::onInitialized);
         if (commercialAdsBlocked()) { executePendingTasks(); return; }
         if (isSdkInitialized || sdkInitialized) {
@@ -278,7 +212,6 @@ public class YandexAdsHelper {
     public boolean isInterstitialLoading() { return !commercialAdsBlocked() && isInterstitialLoading; }
 
     public void loadInterstitialAdSilent() {
-        if (AgeProtectionManager.isChecking()) return; // Initial preload resumes with the age listener.
         if (commercialAdsBlocked()) return;
         if (!isSdkInitialized) { initialize(this::loadInterstitialAdSilent); return; }
         if (isInterstitialLoaded || isInterstitialLoading) return;
@@ -535,22 +468,12 @@ public class YandexAdsHelper {
         dismissAdLoadingDialog();
         dismissCurrentAdPrompt();
         if (earned) {
-            if (AgeProtectionManager.allowsExclusiveContent()) {
-                handler.postDelayed(() -> {
-                    if (instance == this && generation == rewardedRequestGeneration
-                            && owner == getActivity() && isActivityValid()
-                            && AgeProtectionManager.allowsExclusiveContent()) {
-                        deliverAuthorizedDownload(listener, url);
-                    }
-                }, 150L);
-            } else if (AgeDeferredActionGate.canWaitForDownload(AgeProtectionManager.getState())
-                    && owner != null && isActivityValid()) {
-                // Reward eligibility is recorded only after the ad has closed.
-                // Hold that completed action during a required fresh age check.
-                pendingAgeDownload = new PendingAgeDownload(url, listener, owner, true);
-                pendingAgeOwnerResumed = true;
-                AgeProtectionManager.showRestriction(owner);
-            }
+            handler.postDelayed(() -> {
+                if (instance == this && generation == rewardedRequestGeneration
+                        && owner == getActivity() && isActivityValid()) {
+                    deliverAuthorizedDownload(listener, url);
+                }
+            }, 150L);
         }
     }
 
@@ -562,20 +485,13 @@ public class YandexAdsHelper {
         boolean vip = SubscriptionManager.getInstance().isProActive();
         dismissAdDialog();
         destroyRewarded();
-        if (vip && AgeProtectionManager.allowsExclusiveContent() && isActivityValid()) {
+        if (vip && isActivityValid()) {
             deliverAuthorizedDownload(listener, url);
-        } else if (isActivityValid()) {
-            AgeProtectionManager.showRestriction(getActivity());
         }
     }
 
     private void deliverAuthorizedDownload(OnRewardEarnedListener listener, String url) {
         if (url == null || url.trim().isEmpty()) return;
-        if (!AgeProtectionManager.allowsExclusiveContent()) {
-            Activity owner = getActivity();
-            if (owner != null && isActivityValid()) AgeProtectionManager.showRestriction(owner);
-            return;
-        }
         try {
             if (listener != null) listener.onRewardEarned(url);
             else openDownloadUrl(url);
@@ -747,34 +663,6 @@ public class YandexAdsHelper {
 
     public void showAdDialog(final String url, final OnRewardEarnedListener rewardListener) {
         Activity activity = getActivity();
-        if (!AgeProtectionManager.allowsExclusiveContent()) {
-            if (activity == null || !isActivityValid()) return;
-            AgeProtectionManager.State ageState = AgeProtectionManager.getState();
-            if (ageState == AgeProtectionManager.State.CHECKING
-                    || ageState == AgeProtectionManager.State.UNKNOWN
-                    || ageState == AgeProtectionManager.State.VERIFICATION_REQUIRED
-                    || ageState == AgeProtectionManager.State.STORE_UNAVAILABLE
-                    || ageState == AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED) {
-                if (pendingAgeDownload == null) {
-                    pendingAgeDownload = new PendingAgeDownload(url, rewardListener, activity, false);
-                    pendingAgeOwnerResumed = true;
-                }
-                // A local screen is already permitted by the preceding official
-                // applicability result; do not replace it with a new Play flow.
-                if (ageState != AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED
-                        && !AgeProtectionManager.isChecking()) {
-                    AgeProtectionManager.requestEligibilityCheck(activity);
-                }
-                if (!AgeProtectionManager.allowsExclusiveContent()) {
-                    AgeProtectionManager.showRestriction(activity);
-                    return;
-                }
-                resumePendingAgeDownloadIfReady();
-                return;
-            }
-            AgeProtectionManager.showRestriction(activity);
-            return;
-        }
         if (SubscriptionManager.getInstance().isProActive()) {
             if (rewardListener != null) rewardListener.onRewardEarned(url == null ? "" : url);
             else openDownloadUrl(url);
@@ -848,320 +736,6 @@ public class YandexAdsHelper {
         }
     }
 
-    private void resumePendingAgeDownloadIfReady() {
-        PendingAgeDownload request = pendingAgeDownload;
-        if (request == null || !AgeProtectionManager.allowsExclusiveContent()
-                || !pendingAgeOwnerResumed || instance != this) return;
-        Activity owner = request.owner.get();
-        if (owner == null || owner != getActivity() || owner.isFinishing() || owner.isDestroyed()) {
-            cancelPendingAgeDownload();
-            return;
-        }
-        if (request.dispatchScheduled || request.dispatched) return;
-        request.dispatchScheduled = true;
-        handler.post(() -> {
-            // The Activity can pause or be destroyed between scheduling and
-            // execution, so validate the owner and age gate a second time here.
-            if (pendingAgeDownload != request) return;
-            if (instance != this || getActivity() != owner || owner.isFinishing() || owner.isDestroyed()) {
-                cancelPendingAgeDownload();
-                return;
-            }
-            if (!request.gate.tryClaim(AgeProtectionManager.allowsExclusiveContent(),
-                    !owner.isFinishing() && !owner.isDestroyed(), requestOwnerIsResumed(owner))) {
-                request.dispatchScheduled = false;
-                return;
-            }
-            request.dispatched = true;
-            pendingAgeDownload = null;
-            pendingAgeOwnerResumed = false;
-            if (request.rewardAlreadyEarned) deliverAuthorizedDownload(request.listener, request.url);
-            else showAdDialog(request.url, request.listener);
-        });
-    }
-
-    private boolean requestOwnerIsResumed(Activity owner) {
-        return pendingAgeDownload != null && pendingAgeDownload.owner.get() == owner
-                && pendingAgeOwnerResumed;
-    }
-
-    private void cancelPendingAgeDownload() {
-        if (pendingAgeDownload != null) pendingAgeDownload.gate.cancel();
-        pendingAgeDownload = null;
-        pendingAgeOwnerResumed = false;
-    }
-
-    private View.OnTouchListener createButtonTouchListener() {
-        return (v, event) -> {
-            switch (event.getAction()) {
-                case MotionEvent.ACTION_DOWN:
-                    v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(100).start();
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
-                    break;
-            }
-            return false;
-        };
-    }
-
-    private long getWatchCooldownRemainingMs() {
-        if (lastRewardedFailAtMs <= 0L) return 0L;
-        return Math.max(0L, 5_000L - (System.currentTimeMillis() - lastRewardedFailAtMs));
-    }
-
-    private void startWatchCooldown(Dialog adDialog, View watchBtnView, TextView tvWatch) {
-        cancelWatchCooldown();
-        long remainingMs = getWatchCooldownRemainingMs();
-        if (remainingMs <= 0L) {
-            tvWatch.setText(tr("مـشـاهـدة", "Watch Ad"));
-            watchBtnView.setEnabled(true);
-            watchBtnView.setClickable(true);
-            watchBtnView.setAlpha(1.0f);
-            return;
-        }
-        watchBtnView.setEnabled(false);
-        watchBtnView.setClickable(false);
-        watchBtnView.setAlpha(0.55f);
-        watchCooldownRunnable = new Runnable() {
-            @Override public void run() {
-                if (adDialog == null || !adDialog.isShowing()) {
-                    watchCooldownRunnable = null;
-                    return;
-                }
-                long leftMs = getWatchCooldownRemainingMs();
-                if (leftMs <= 0L) {
-                    tvWatch.setText(tr("مـشـاهـدة", "Watch Ad"));
-                    watchBtnView.setEnabled(true);
-                    watchBtnView.setClickable(true);
-                    watchBtnView.setAlpha(1.0f);
-                    watchCooldownRunnable = null;
-                    return;
-                }
-                long secondsLeft = (leftMs + 999L) / 1_000L;
-                tvWatch.setText("en".equals(currentLang)
-                        ? "Watch Ad (" + secondsLeft + "s)"
-                        : "انتظر " + secondsLeft + " ثوانٍ...");
-                handler.postDelayed(this, Math.min(1_000L, leftMs));
-            }
-        };
-        watchCooldownRunnable.run();
-    }
-
-    private void cancelWatchCooldown() {
-        if (watchCooldownRunnable != null) {
-            handler.removeCallbacks(watchCooldownRunnable);
-            watchCooldownRunnable = null;
-        }
-    }
-
-    // ============================================================
-    // 5. نافذة انتظار الإعلان المكافئ
-    // ============================================================
-    private boolean showAdLoadingDialog() {
-        if (commercialAdsBlocked()) return false;
-        Activity activity = getActivity();
-        if (activity == null || !isActivityValid()) return false;
-        if (adLoadingDialog != null && adLoadingDialog.isShowing()) return true;
-
-        adLoadingDialog = createBaseGlassDialog(activity, null,
-                tr("جاري تـحـميل الإعـــلان...", "Loading ad..."));
-        adLoadingDialog.setCancelable(false);
-        adLoadingDialog.setCanceledOnTouchOutside(false);
-
-        LinearLayout dynamicContainer = adLoadingDialog.findViewById(R.id.dialogDynamicContainer);
-        if (dynamicContainer == null) {
-            android.util.Log.e("YandexAds", "Rewarded loading dialog is missing dialogDynamicContainer; request was not started");
-            safeDismissDialog(adLoadingDialog);
-            adLoadingDialog = null;
-            isDialogLoading = false;
-            return false;
-        }
-        ProgressBar progressBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleLarge);
-        LinearLayout.LayoutParams pbParams = new LinearLayout.LayoutParams((int) (50 * density), (int) (50 * density));
-        pbParams.topMargin = (int) (10 * density);
-        progressBar.setLayoutParams(pbParams);
-        progressBar.setIndeterminate(true);
-        if (progressBar.getIndeterminateDrawable() != null) {
-            progressBar.getIndeterminateDrawable().setColorFilter(Color.parseColor("#00FFFF"), android.graphics.PorterDuff.Mode.SRC_IN);
-        }
-        dynamicContainer.addView(progressBar);
-
-        safeShowDialog(adLoadingDialog);
-        isDialogTimedOut = false;
-        isDialogLoading = adLoadingDialog.isShowing();
-        if (isDialogLoading) loadingDialogShownAtMs = System.currentTimeMillis();
-        return isDialogLoading;
-    }
-
-    private void scheduleRewardedLoadError(long requestGeneration) {
-        long elapsed = Math.max(0L, System.currentTimeMillis() - loadingDialogShownAtMs);
-        long delayMs = elapsed < 1_200L ? 1_200L - elapsed : 0L;
-        cancelDelayedErrorDialog();
-        Runnable showError = () -> {
-            delayedErrorDialogRunnable = null;
-            if (!waitingForRewardedAd
-                    || requestGeneration != rewardedRequestGeneration
-                    || !isActivityValid()
-                    || commercialAdsBlocked()) return;
-            waitingForRewardedAd = false;
-            dismissAdLoadingDialog();
-            showAdLoadErrorDialog(false);
-        };
-        if (delayMs > 0L) {
-            delayedErrorDialogRunnable = showError;
-            handler.postDelayed(showError, delayMs);
-        } else {
-            showError.run();
-        }
-    }
-
-    private void cancelDelayedErrorDialog() {
-        if (delayedErrorDialogRunnable != null) {
-            handler.removeCallbacks(delayedErrorDialogRunnable);
-            delayedErrorDialogRunnable = null;
-        }
-    }
-
-    /** Best-effort support for SDK builds exposing cancellation on the loader. */
-    private void cancelRewardedLoaderIfSupported() {
-        RewardedAdLoader loader = rewardedAdLoader;
-        if (loader == null) return;
-        try {
-            java.lang.reflect.Method cancelMethod = loader.getClass().getMethod("cancelLoading");
-            cancelMethod.invoke(loader);
-        } catch (NoSuchMethodException ignored) {
-            // The callback-based native loader in some Yandex SDK versions has no cancel API.
-        } catch (Exception error) {
-            android.util.Log.w("YandexAds", "Could not cancel rewarded loading", error);
-        }
-    }
-
-    private void scheduleRewardedWaitTimeout() {
-        if (commercialAdsBlocked()) return;
-        cancelRewardedWaitTimeout();
-        rewardedLoadTimeoutRunnable = () -> {
-            if (!waitingForRewardedAd || !isDialogLoading) return;
-            lastRewardedFailAtMs = System.currentTimeMillis();
-            isDialogTimedOut = true;
-            waitingForRewardedAd = false;
-            // The callback API has no cancellation handle. Invalidate this request so any
-            // response arriving later is discarded and can never be shown or cached.
-            rewardedRequestGeneration++;
-            isRewardedLoading = false;
-            isRewardLoaded = false;
-            mRewardedAd = null;
-            cancelRewardedLoaderIfSupported();
-            dismissAdLoadingDialog();
-            showAdLoadErrorDialog(true);
-        };
-        handler.postDelayed(rewardedLoadTimeoutRunnable, 30_000L);
-    }
-
-    private void cancelRewardedWaitTimeout() {
-        if (rewardedLoadTimeoutRunnable != null) {
-            handler.removeCallbacks(rewardedLoadTimeoutRunnable);
-            rewardedLoadTimeoutRunnable = null;
-        }
-    }
-
-    private void dismissAdLoadingDialog() {
-        cancelRewardedWaitTimeout();
-        if (adLoadingDialog != null) {
-            safeDismissDialog(adLoadingDialog);
-            adLoadingDialog = null;
-        }
-        isDialogLoading = false;
-    }
-
-    // ============================================================
-    // 6. نافذة خطأ تحميل الإعلان
-    // ============================================================
-    private void showAdLoadErrorDialog(boolean timedOut) {
-        if (commercialAdsBlocked()) return;
-        Activity activity = getActivity();
-        if (activity == null || !isActivityValid()) return;
-        isDialogLoading = false;
-        if (adErrorDialog != null && adErrorDialog.isShowing()) return;
-
-        final String messageAr = timedOut
-                ? "الإنترنت الخاص بك ضعيف جداً، فشل تحميل الإعلان."
-                : "لا يتوفر إعلان حالياً، حاول مرة أخرى.";
-        final String messageEn = timedOut
-                ? "Your internet connection is very weak. The ad failed to load."
-                : "No ad is available right now. Please try again.";
-        final Dialog errorDialog = createBaseGlassDialog(activity, null, tr(messageAr, messageEn));
-        adErrorDialog = errorDialog;
-        errorDialog.setCancelable(false);
-        errorDialog.setCanceledOnTouchOutside(false);
-
-        LinearLayout dynamicContainer = errorDialog.findViewById(R.id.dialogDynamicContainer);
-        if (dynamicContainer == null) {
-            cleanupAfterErrorDialog(errorDialog);
-            return;
-        }
-
-        View okBtnView = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, dynamicContainer, false);
-        TextView tvOk = okBtnView.findViewById(R.id.tvButtonText);
-        tvOk.setText(tr("موافق", "OK"));
-        LinearLayout.LayoutParams okParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        okParams.bottomMargin = (int) (8 * density);
-        okBtnView.setLayoutParams(okParams);
-        okBtnView.setOnTouchListener(createButtonTouchListener());
-        dynamicContainer.addView(okBtnView);
-
-        okBtnView.setOnClickListener(v -> cleanupAfterErrorDialog(errorDialog));
-
-        View vipBtnView = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, dynamicContainer, false);
-        TextView tvVip = vipBtnView.findViewById(R.id.tvButtonText);
-        tvVip.setText(tr("إزالة الإعلانات والتحميل فوراً 👑", "Remove Ads & Download Now 👑"));
-        tvVip.setTextColor(Color.parseColor("#FFD700"));
-        tvVip.setTextSize(13f);
-        tvVip.setSingleLine(true);
-        tvVip.setEllipsize(TextUtils.TruncateAt.END);
-        View vipButtonCapsule = vipBtnView.findViewById(R.id.blurButtonContainer);
-        if (vipButtonCapsule != null) {
-            ViewGroup.LayoutParams capsuleParams = vipButtonCapsule.getLayoutParams();
-            capsuleParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            vipButtonCapsule.setLayoutParams(capsuleParams);
-        }
-        vipBtnView.setOnTouchListener(createButtonTouchListener());
-        dynamicContainer.addView(vipBtnView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        vipBtnView.setOnClickListener(v -> {
-            cleanupAfterErrorDialog(errorDialog);
-            if (isActivityValid()) SubscriptionDialogHelper.show(activity, currentLang);
-        });
-
-        safeShowDialog(errorDialog);
-    }
-
-    private void cleanupAfterErrorDialog(Dialog errorDialog) {
-        if (errorDialog != null) safeDismissDialog(errorDialog);
-        if (currentAdDialog != null) safeDismissDialog(currentAdDialog);
-        dismissAdLoadingDialog();
-        cancelWatchCooldown();
-        cancelDelayedErrorDialog();
-        cancelRewardedWaitTimeout();
-        boolean wasLoading = isRewardedLoading;
-        rewardedRequestGeneration++;
-        isRewardedLoading = false;
-        if (wasLoading) cancelRewardedLoaderIfSupported();
-        isRewardLoaded = false;
-        mRewardedAd = null;
-        adErrorDialog = null;
-        currentAdDialog = null;
-        isShowingAdDialog = false;
-        isShowingRewardedAd = false;
-        waitingForRewardedAd = false;
-        pendingUrlAfterAd = "";
-        pendingRewardListener = null;
-        isDialogTimedOut = false;
-        isDialogLoading = false;
-    }
-
     // Retained as no-op compatibility methods for existing Activity call sites.
     // Rewarded-ad completion and URL dispatch are governed by onAdDismissed().
     public void markRewardedExternalLaunchStarted() { }
@@ -1174,24 +748,12 @@ public class YandexAdsHelper {
             @Override public void onActivityCreated(Activity activity, android.os.Bundle state) { }
             @Override public void onActivityStarted(Activity activity) { }
             @Override public void onActivityResumed(Activity activity) {
-                if (activity == getActivity() && pendingAgeDownload != null) {
-                    pendingAgeOwnerResumed = true;
-                    handler.post(() -> {
-                        if (AgeProtectionManager.getState() == AgeProtectionManager.State.LOCAL_SCREEN_REQUIRED)
-                            AgeProtectionManager.showRestriction(activity);
-                        resumePendingAgeDownloadIfReady();
-                    });
-                }
             }
             @Override public void onActivityPaused(Activity activity) {
-                if (pendingAgeDownload != null && pendingAgeDownload.owner.get() == activity)
-                    pendingAgeOwnerResumed = false;
             }
             @Override public void onActivityStopped(Activity activity) { }
             @Override public void onActivitySaveInstanceState(Activity activity, android.os.Bundle state) { }
             @Override public void onActivityDestroyed(Activity activity) {
-                if (pendingAgeDownload != null && pendingAgeDownload.owner.get() == activity
-                        && !activity.isChangingConfigurations()) cancelPendingAgeDownload();
                 if (activity == getActivity()) {
                     handler.post(() -> {
                         if (activity != getActivity()) return;
@@ -1226,10 +788,6 @@ public class YandexAdsHelper {
     public void openDownloadUrl(String url) {
         // Opening a user-requested download URL remains valid for Pro users; no ad is involved.
         Activity activity = getActivity();
-        if (!AgeProtectionManager.allowsExclusiveContent()) {
-            if (activity != null && isActivityValid()) AgeProtectionManager.showRestriction(activity);
-            return;
-        }
         if (activity == null || !isActivityValid() || url == null || url.trim().isEmpty()) {
             onRewardedExternalLaunchFailed();
             return;
@@ -1285,7 +843,6 @@ public class YandexAdsHelper {
     public void onResume() {}
     public void onDestroy() {
         Activity activity = getActivity();
-        if (activity == null || !activity.isChangingConfigurations()) cancelPendingAgeDownload();
         dismissAdDialog();
     }
 
@@ -1298,7 +855,6 @@ public class YandexAdsHelper {
         handler.removeCallbacksAndMessages(null);
         dismissAdDialog();
         SubscriptionManager.getInstance().removeStatusListener(subscriptionListener);
-        AgeProtectionManager.removeListener(ageListener);
         if (application != null && rewardedTransitionLifecycleCallbacks != null) {
             application.unregisterActivityLifecycleCallbacks(rewardedTransitionLifecycleCallbacks);
             rewardedTransitionLifecycleCallbacks = null;
