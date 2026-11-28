@@ -321,7 +321,8 @@ public class YandexAdsHelper {
                     mRewardedAd = null;
                     android.util.Log.e("YandexAds", "Rewarded failed to load: " + error.getDescription());
                     if (waitingForRewardedAd) {
-                        scheduleRewardedLoadError(requestGeneration);
+                        scheduleRewardedLoadError(requestGeneration, activity,
+                                isRewardedNoFill(error.getDescription()));
                     }
                 });
             }
@@ -835,7 +836,19 @@ public class YandexAdsHelper {
         return isDialogLoading;
     }
 
-    private void scheduleRewardedLoadError(long requestGeneration) {
+    // Temporary fallback: only a confirmed no-fill response permits free access.
+    private static boolean isRewardedNoFill(String description) {
+        if (description == null) return false;
+        String normalized = description.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[^a-z]", "");
+        return normalized.contains("noadsavailable")
+                || normalized.contains("noadavailable")
+                || normalized.contains("noadisavailable")
+                || normalized.contains("noadsareavailable")
+                || normalized.contains("nofill");
+    }
+
+    private void scheduleRewardedLoadError(long requestGeneration, Activity owner, boolean noFill) {
         long elapsed = Math.max(0L, System.currentTimeMillis() - loadingDialogShownAtMs);
         long delayMs = elapsed < 1_200L ? 1_200L - elapsed : 0L;
         cancelDelayedErrorDialog();
@@ -845,6 +858,15 @@ public class YandexAdsHelper {
                     || requestGeneration != rewardedRequestGeneration
                     || !isActivityValid()
                     || commercialAdsBlocked()) return;
+            if (noFill && owner == getActivity()) {
+                final OnRewardEarnedListener listener = pendingRewardListener;
+                final String url = pendingUrlAfterAd;
+                // Clear the request and close both dialogs before dispatching the existing action.
+                // Invalidating its generation also prevents duplicate or late callbacks.
+                cleanupAfterErrorDialog(null);
+                deliverAuthorizedDownload(listener, url);
+                return;
+            }
             waitingForRewardedAd = false;
             dismissAdLoadingDialog();
             showAdLoadErrorDialog(false);
