@@ -91,15 +91,23 @@ public final class AdsConsentManager {
         ViewGroup parent = (ViewGroup) content.getParent();
         int contentIndex = parent.indexOfChild(content);
         parent.removeView(content);
-        ScrollView scroll = new ScrollView(activity);
+        final int maxHeight = Math.min((int) (440 * d),
+                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.68f));
+        ScrollView scroll = new ScrollView(activity) {
+            @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int parentLimit = MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED
+                        ? maxHeight : MeasureSpec.getSize(heightMeasureSpec);
+                int heightLimit = Math.min(maxHeight, parentLimit > 0 ? parentLimit : maxHeight);
+                super.onMeasure(widthMeasureSpec,
+                        MeasureSpec.makeMeasureSpec(heightLimit, MeasureSpec.AT_MOST));
+            }
+        };
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        int maxHeight = Math.min((int) (440 * d),
-                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.68f));
         parent.addView(scroll, contentIndex, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, maxHeight)));
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         State current = getState(activity);
         String choice = current == State.ACCEPTED
@@ -109,12 +117,12 @@ public final class AdsConsentManager {
                 : (english ? "Current choice: Not selected" : "اختيارك الحالي: لم تحدد بعد");
         TextView message = new TextView(activity);
         message.setText(english
-                ? "You can access exclusive sets and themes through rewarded ads or a VIP subscription.\n\n"
-                + "We ask whether our advertising partners may use device and activity data to select and measure ads.\n\n"
-                + "You can change your choice at any time in Advertising Privacy in your profile. For details about data and partners, review our Privacy Policy.\n\n" + choice
-                : "يمكنك الوصول إلى السيتات والثيمات الحصرية من خلال مشاهدة إعلانات المكافأة أو الاشتراك في VIP.\n\n"
-                + "نطلب اختيارك بشأن استخدام شركائنا الإعلانيين لبيانات الجهاز والنشاط لاختيار الإعلانات وقياس أدائها.\n\n"
-                + "يمكنك تغيير اختيارك في أي وقت من خصوصية الإعلانات في الملف الشخصي. لمعرفة تفاصيل البيانات والشبكات، راجع سياسة الخصوصية.\n\n" + choice);
+                ? "You can access exclusive sets and themes through rewarded ads or a VIP subscription.\n"
+                + "We ask your permission for our advertising partners to use device and ad interaction data to select, personalize, and measure ads.\n"
+                + "You can change your choice at any time in Advertising Privacy in your profile. For details about data and partners, review our Privacy Policy.\n" + choice
+                : "يمكنك الوصول إلى السيتات والثيمات الحصرية من خلال مشاهدة إعلانات المكافأة أو الاشتراك في VIP.\n"
+                + "نطلب موافقتك على استخدام شركائنا الإعلانيين لبيانات الجهاز والتفاعل مع الإعلانات لاختيار الإعلانات وتخصيصها وقياس أدائها.\n"
+                + "يمكنك تغيير اختيارك في أي وقت من خصوصية الإعلانات في الملف الشخصي. لمعرفة تفاصيل البيانات والشبكات، راجع سياسة الخصوصية.\n" + choice);
         message.setTextColor(Color.WHITE);
         message.setTextSize(13.5f);
         message.setGravity(Gravity.CENTER);
@@ -141,6 +149,12 @@ public final class AdsConsentManager {
             catch (RuntimeException ignored) { }
         });
         dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnCancelListener(ignored -> {
+            // Back closes the prompt without recording a choice. Initial setup can continue;
+            // ads and exclusive downloads remain gated until an explicit choice is saved.
+            if (onChoiceChanged != null) onChoiceChanged.run();
+        });
         dialog.show();
     }
 
