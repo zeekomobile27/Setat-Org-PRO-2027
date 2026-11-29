@@ -475,13 +475,9 @@ public class YandexAdsHelper {
                     String category = errorCategory(code, error.getDescription());
                     logDiagnostic("REWARDED_LOAD_FAIL", "category=" + category + ", code=" + code
                             + ", description=" + error.getDescription());
-                    if ("NO_FILL".equals(category)) {
-                        completeNoFillRequest(requestGeneration);
-                        return;
-                    }
-                    if (waitingForRewardedAd) {
-                        scheduleRewardedLoadError(requestGeneration);
-                    }
+                    // Any SDK load failure authorizes the existing download fallback.
+                    // The independent wait timeout still invalidates the request.
+                    completeRewardedLoadFailure(requestGeneration);
                 });
             }
             });
@@ -645,8 +641,8 @@ public class YandexAdsHelper {
         }
     }
 
-    /** Opens the pending content only for the SDK's explicit no-fill result. */
-    private void completeNoFillRequest(long requestGeneration) {
+    /** Opens the pending content once after an SDK rewarded-load failure. */
+    private void completeRewardedLoadFailure(long requestGeneration) {
         if (requestGeneration != rewardedRequestGeneration || !waitingForRewardedAd
                 || downloadDispatchedForCurrentRequest || !isActivityResumed()) return;
         Activity activity = getActivity();
@@ -673,7 +669,7 @@ public class YandexAdsHelper {
         dismissCurrentAdPrompt();
         pendingRewardListener = null;
         pendingUrlAfterAd = "";
-        logDiagnostic("NO_FILL_DOWNLOAD", "explicit no-fill response; opening requested content once");
+        logDiagnostic("REWARDED_LOAD_FAILURE_DOWNLOAD", "SDK load failure; opening requested content once");
         deliverAuthorizedDownload(listener, url);
     }
 
