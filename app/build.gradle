@@ -19,7 +19,7 @@ android {
         // Keep API 24 as requested.
         minSdk 24
         targetSdk 37
-        versionCode 31
+        versionCode 30
         versionName "2027.pro"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
@@ -34,8 +34,7 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            // Keep resource shrinking enabled. Mintegral's dynamically looked-up
-            // resources are narrowly protected by res/raw/keep_mintegral.xml.
+            // Keep resource shrinking enabled.
             shrinkResources true
 
             proguardFiles getDefaultProguardFile(
@@ -87,16 +86,12 @@ dependencies {
     implementation 'com.vanniktech:emoji-google:0.24.1'
     implementation 'nl.dionsegijn:konfetti-xml:2.2.0'
 
-    // Yandex Mobile Ads core and five selected adapters: Google AdMob,
-    // Unity Ads, InMobi, Pangle, and Mintegral (plus Yandex demand).
-    implementation 'com.yandex.android:mobileads:8.7.0'
-
-// Mediation adapters
-    implementation 'com.yandex.ads.mediation:mobileads-google-nextgen:1.6.0.0'
-    implementation 'com.yandex.ads.mediation:mobileads-unityads:4.20.0.2'
-    implementation 'com.yandex.ads.mediation:mobileads-inmobi:11.4.1.2'
-    implementation 'com.yandex.ads.mediation:mobileads-pangle:8.3.0.4.0'
-    implementation 'com.yandex.ads.mediation:mobileads-mintegral:17.1.81.2'
+    // Unity LevelPlay Android SDK and the official Unity Ads adapter only.
+    implementation 'com.unity3d.ads-mediation:mediation-sdk:9.8.0'
+    implementation 'com.unity3d.ads-mediation:unityads-adapter:5.17.0'
+    implementation 'com.google.android.gms:play-services-appset:16.0.0'
+    implementation 'com.google.android.gms:play-services-ads-identifier:18.1.0'
+    implementation 'com.google.android.gms:play-services-basement:18.1.0'
 
 // AppMetrica Analytics
     implementation 'io.appmetrica.analytics:analytics:8.6.0'

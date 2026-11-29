@@ -46,14 +46,6 @@
     public void setContinuousMode(boolean);
 }
 
-# Optional Pangle types reported missing by R8; these suppress warnings only.
--dontwarn com.bytedance.sdk.openadsdk.core.model.NetExtParams$RenderType
--dontwarn com.bytedance.sdk.openadsdk.core.settings.TTSdkSettings$FETCH_REQUEST_SOURCE
-
-# Mintegral's official adapter AAR supplies its own consumer rules, including
-# the narrow AndroidX compatibility keeps it requires. Do not duplicate those
-# app-level rules here; retain dependency-provided consumer rules as merged by R8.
-
 # Keep the merged rule export used by CI for diagnosis.
 -printconfiguration build/outputs/mapping/release/r8-merged-configuration.txt
 
