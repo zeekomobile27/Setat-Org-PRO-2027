@@ -154,6 +154,12 @@ public class YandexAdsHelper {
     private Dialog adErrorDialog;
     private OnRewardEarnedListener pendingRewardListener;
     private Runnable pendingRewardedDelivery;
+    private RewardedAd rewardedCompletionAd;
+    private boolean rewardedAdDismissed;
+    private boolean rewardedHostResumedAfterClose;
+    private long rewardedClosedAtMs;
+    private Runnable rewardedCompletionRunnable;
+    private View rewardedTouchBlocker;
     private BannerAdView mBannerAdView;
     private FrameLayout bannerContainer;
     private Runnable bannerRetryRunnable;
@@ -550,11 +556,14 @@ public class YandexAdsHelper {
         isShowingRewardedAd = true;
         rewardEarnedForCurrentAd = false;
         rewardedActionDispatched = false;
+        rewardedAdDismissed = false;
+        rewardedHostResumedAfterClose = false;
+        rewardedCompletionAd = ad;
         final long showGeneration = rewardedRequestGeneration;
         ad.setAdEventListener(new RewardedAdEventListener() {
             @Override public void onAdShown() {
                 handler.post(() -> {
-                    if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd) return;
+                    if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd || rewardedAdDismissed) return;
                     isShowingRewardedAd = true;
                     if (mRewardedAd == ad) mRewardedAd = null;
                     isRewardLoaded = false;
@@ -564,7 +573,7 @@ public class YandexAdsHelper {
 
             @Override public void onAdFailedToShow(@NonNull AdError error) {
                 handler.post(() -> {
-                    if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd) return;
+                    if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd || rewardedAdDismissed) return;
                     lastRewardedFailAtMs = System.currentTimeMillis();
                     logDiagnostic("REWARDED_SHOW_FAIL", error.getDescription());
                     clearRewarded(ad);
@@ -577,9 +586,11 @@ public class YandexAdsHelper {
             }
 
             @Override public void onAdDismissed() {
-                handler.post(() -> {
+                Runnable closed = () -> {
                     if (showGeneration == rewardedRequestGeneration && isShowingRewardedAd) finishRewardedAd(ad);
-                });
+                };
+                if (Looper.myLooper() == Looper.getMainLooper()) closed.run();
+                else handler.post(closed);
             }
 
             @Override public void onAdClicked() { }
@@ -587,8 +598,10 @@ public class YandexAdsHelper {
             @Override public void onRewarded(@NonNull Reward reward) {
                 // Keep the download action pending until the fullscreen ad has fully closed.
                 handler.post(() -> {
-                    if (showGeneration == rewardedRequestGeneration && isShowingRewardedAd)
-                        rewardEarnedForCurrentAd = true;
+                    if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd
+                            || rewardedCompletionAd != ad || rewardEarnedForCurrentAd) return;
+                    rewardEarnedForCurrentAd = true;
+                    if (rewardedAdDismissed) scheduleEarnedRewardDelivery(ad);
                 });
             }
         });
@@ -607,37 +620,110 @@ public class YandexAdsHelper {
     }
 
     private void finishRewardedAd(RewardedAd ad) {
-        final boolean earned = rewardEarnedForCurrentAd;
-        final OnRewardEarnedListener listener = pendingRewardListener;
-        final String url = pendingUrlAfterAd;
+        if (rewardedAdDismissed || rewardedCompletionAd != ad) return;
+        rewardedAdDismissed = true;
+        rewardedClosedAtMs = android.os.SystemClock.uptimeMillis();
+        rewardedHostResumedAfterClose = isActivityResumed();
         final Activity owner = getActivity();
         final long generation = rewardedRequestGeneration;
-        final boolean dispatchDownload = earned && !downloadDispatchedForCurrentRequest;
-        logDiagnostic("REWARDED_CLOSED", "reward=" + earned);
-        if (dispatchDownload) downloadDispatchedForCurrentRequest = true;
-        pendingRewardListener = null;
-        pendingUrlAfterAd = "";
-        clearRewarded(ad);
-        isShowingRewardedAd = false;
+        // Block only the host Activity, after the SDK has dismissed its ad.
+        // The transparent view consumes taps without changing the app's appearance.
+        blockRewardedHostTouches(owner);
         dismissAdLoadingDialog();
         dismissCurrentAdPrompt();
-        if (dispatchDownload) {
-            Runnable delivery = () -> {
-                pendingRewardedDelivery = null;
-                if (instance == this && generation == rewardedRequestGeneration
-                        && owner == getActivity() && isActivityResumed()
-                        && AdsConsentManager.isAccepted(owner)
-                        && SubscriptionManager.getInstance().isStatusResolved()
-                        && !SubscriptionManager.getInstance().isProActive()) {
-                    logDiagnostic("REWARDED", "reward earned; ad closed; download authorized");
-                    deliverAuthorizedDownload(listener, url);
-                }
+        if (rewardEarnedForCurrentAd) {
+            scheduleEarnedRewardDelivery(ad);
+        } else {
+            // Some mediation adapters report the reward after dismissal.
+            // Keep the listener alive briefly; dismissal alone is not a reward.
+            rewardedCompletionRunnable = () -> {
+                if (generation != rewardedRequestGeneration || rewardedCompletionAd != ad
+                        || !rewardedAdDismissed || rewardEarnedForCurrentAd) return;
+                cancelCurrentRewardedFlow();
             };
-            handler.postDelayed(() -> {
-                if (!isActivityValid() || owner != getActivity()) return;
-                if (isActivityResumed()) delivery.run();
-                else pendingRewardedDelivery = delivery;
-            }, 150L);
+            handler.postDelayed(rewardedCompletionRunnable, 3_000L);
+        }
+    }
+
+    private void scheduleEarnedRewardDelivery(RewardedAd ad) {
+        if (!rewardedAdDismissed || !rewardEarnedForCurrentAd || rewardedCompletionAd != ad
+                || downloadDispatchedForCurrentRequest || rewardedActionDispatched) return;
+        if (rewardedCompletionRunnable != null) handler.removeCallbacks(rewardedCompletionRunnable);
+        rewardedActionDispatched = true;
+        final Activity owner = getActivity();
+        final long generation = rewardedRequestGeneration;
+        final long delay = Math.max(0L, 150L - (android.os.SystemClock.uptimeMillis() - rewardedClosedAtMs));
+        final long resumeDeadline = android.os.SystemClock.uptimeMillis() + delay + 3_000L;
+        Runnable delivery = new Runnable() {
+            @Override public void run() {
+                handler.removeCallbacks(this);
+                if (instance != YandexAdsHelper.this || generation != rewardedRequestGeneration
+                        || rewardedCompletionAd != ad) return;
+                if (owner == null || owner != getActivity() || !isActivityValid()
+                        || commercialAdsBlocked()) {
+                    cancelCurrentRewardedFlow();
+                    return;
+                }
+                if (!isActivityResumed()) {
+                    if (android.os.SystemClock.uptimeMillis() >= resumeDeadline) {
+                        cancelCurrentRewardedFlow();
+                    } else {
+                        pendingRewardedDelivery = this;
+                        handler.postDelayed(this, 50L);
+                    }
+                    return;
+                }
+                final OnRewardEarnedListener listener = pendingRewardListener;
+                final String url = pendingUrlAfterAd;
+                downloadDispatchedForCurrentRequest = true;
+                pendingRewardListener = null;
+                pendingUrlAfterAd = "";
+                isShowingRewardedAd = false;
+                // Release the touch blocker in this same main-thread callback;
+                // no tap can run between cleanup and the authorized action.
+                clearRewarded(ad);
+                deliverAuthorizedDownload(listener, url);
+            }
+        };
+        rewardedCompletionRunnable = delivery;
+        handler.postDelayed(delivery, delay);
+    }
+
+    private void blockRewardedHostTouches(Activity owner) {
+        if (rewardedTouchBlocker != null || owner == null || !isActivityValid()) return;
+        View decor = owner.getWindow().getDecorView();
+        if (!(decor instanceof ViewGroup)) return;
+        ViewGroup root = (ViewGroup) decor;
+        View blocker = new View(owner);
+        blocker.setClickable(true);
+        blocker.setOnTouchListener((v, event) -> true);
+        blocker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        blocker.setElevation(10000f);
+        root.addView(blocker, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rewardedTouchBlocker = blocker;
+    }
+
+    private void clearRewardedCompletion() {
+        if (rewardedCompletionRunnable != null) {
+            handler.removeCallbacks(rewardedCompletionRunnable);
+            rewardedCompletionRunnable = null;
+        }
+        pendingRewardedDelivery = null;
+        if (rewardedCompletionAd != null) {
+            RewardedAd completedAd = rewardedCompletionAd;
+            rewardedCompletionAd = null;
+            try { completedAd.setAdEventListener(null); }
+            catch (RuntimeException ignored) { }
+        }
+        rewardedAdDismissed = false;
+        rewardedHostResumedAfterClose = false;
+        if (rewardedTouchBlocker != null) {
+            View blocker = rewardedTouchBlocker;
+            rewardedTouchBlocker = null;
+            if (blocker.getParent() instanceof ViewGroup) {
+                ((ViewGroup) blocker.getParent()).removeView(blocker);
+            }
         }
     }
 
@@ -697,7 +783,8 @@ public class YandexAdsHelper {
     }
 
     private void clearRewarded(RewardedAd ad) {
-        if (ad != null) ad.setAdEventListener(null);
+        if (ad != null && ad != rewardedCompletionAd) ad.setAdEventListener(null);
+        clearRewardedCompletion();
         if (mRewardedAd == ad) mRewardedAd = null;
         isRewardLoaded = false;
         isRewardedLoading = false;
@@ -718,6 +805,7 @@ public class YandexAdsHelper {
     }
 
     public void destroyRewarded() {
+        clearRewardedCompletion();
         cancelWatchCooldown();
         cancelDelayedErrorDialog();
         cancelRewardedWaitTimeout();
@@ -1216,6 +1304,7 @@ public class YandexAdsHelper {
     }
 
     private void cleanupAfterErrorDialog(Dialog errorDialog) {
+        clearRewardedCompletion();
         if (errorDialog != null) safeDismissDialog(errorDialog);
         if (currentAdDialog != null) safeDismissDialog(currentAdDialog);
         dismissAdLoadingDialog();
@@ -1258,7 +1347,9 @@ public class YandexAdsHelper {
                 pendingInitTasks.clear();
                 initGeneration++;
                 isSubscriptionGatePending = false;
-                if (!isShowingRewardedAd) cancelCurrentRewardedFlow();
+                if (!isShowingRewardedAd || (rewardedAdDismissed && rewardedHostResumedAfterClose)) {
+                    cancelCurrentRewardedFlow();
+                }
                 invalidateInterstitialLoad();
                 cancelBannerRetry();
             }
@@ -1309,6 +1400,9 @@ public class YandexAdsHelper {
     }
 
     public void dismissAdDialog() {
+        boolean wasCompletingReward = rewardedCompletionAd != null;
+        clearRewardedCompletion();
+        if (wasCompletingReward) isShowingRewardedAd = false;
         cancelWatchCooldown();
         cancelDelayedErrorDialog();
         boolean wasLoading = isRewardedLoading;
@@ -1335,6 +1429,7 @@ public class YandexAdsHelper {
     // ============================================================
     public void onResume() {
         if (!isActivityResumed()) return;
+        if (rewardedAdDismissed) rewardedHostResumedAfterClose = true;
         if (pendingRewardedDelivery != null) {
             Runnable delivery = pendingRewardedDelivery;
             delivery.run();
@@ -1358,6 +1453,7 @@ public class YandexAdsHelper {
     }
 
     private void cancelCurrentRewardedFlow() {
+        clearRewardedCompletion();
         cancelWatchCooldown();
         cancelDelayedErrorDialog();
         cancelRewardedWaitTimeout();
