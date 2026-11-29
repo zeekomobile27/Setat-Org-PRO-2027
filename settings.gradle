@@ -14,19 +14,6 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven { url 'https://jitpack.io' }
-        maven { url 'https://artifact.bytedance.com/repository/pangle' }
-        // Mintegral oversea SDK used by the Yandex mediation adapter.
-        maven {
-            url = uri("https://dl-maven-android.mintegral.com/repository/mbridge_android_sdk_oversea")
-            content { includeGroup("com.mbridge.msdk.oversea") }
-        }
-        maven {
-            url = uri("https://ads.maven.yandex.net/")
-            content {
-                includeGroup("com.yandex.android")
-                includeGroupAndSubgroups("com.yandex.ads")
-            }
-        }
     }
 }
 
