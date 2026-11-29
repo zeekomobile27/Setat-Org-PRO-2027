@@ -72,7 +72,7 @@ public class SupportChatActivity extends AppCompatActivity {
     private ViewGroup appRootView;
     
     // 🌟 مساعد إعلانات أدموب الجديد 🌟
-    private LevelPlayAdsHelper levelPlayAdsHelper;
+    private YandexAdsHelper yandexAdsHelper;
 
     /** Firebase callbacks can arrive after onDestroy() has shut down this Activity's executor. */
     private void executeBackgroundTask(Runnable task) {
@@ -118,9 +118,9 @@ public class SupportChatActivity extends AppCompatActivity {
         FirebaseUser user = mAuth.getCurrentUser();
         
         // 🌟 تهيئة وتجهيز مساعد الإعلانات 🌟
-        levelPlayAdsHelper = LevelPlayAdsHelper.getInstance(this);
-        levelPlayAdsHelper.setCurrentLanguage(currentLang);
-        if (!SubscriptionManager.getInstance().isProActive()) levelPlayAdsHelper.initialize(() -> runOnUiThread(() -> {}));
+        yandexAdsHelper = YandexAdsHelper.getInstance(this);
+        yandexAdsHelper.setCurrentLanguage(currentLang);
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> runOnUiThread(() -> {}));
 
         if (roomUid == null || roomUid.isEmpty()) {
             if (user != null) {
@@ -275,7 +275,7 @@ public class SupportChatActivity extends AppCompatActivity {
     
     // 🌟 دالة لفتح الرابط في المتصفح الداخلي 🌟
     public void openUrlInBrowser(String url) {
-        if (levelPlayAdsHelper != null) levelPlayAdsHelper.markRewardedExternalLaunchStarted();
+        if (yandexAdsHelper != null) yandexAdsHelper.markRewardedExternalLaunchStarted();
         try {
             CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder();
             builder.setToolbarColor(Color.parseColor("#0A0F14"));
@@ -285,14 +285,14 @@ public class SupportChatActivity extends AppCompatActivity {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             } catch (Exception ex) {
-                if (levelPlayAdsHelper != null) levelPlayAdsHelper.onRewardedExternalLaunchFailed();
+                if (yandexAdsHelper != null) yandexAdsHelper.onRewardedExternalLaunchFailed();
                 Toast.makeText(this, tr("خطأ في فتح الرابط", "Error opening link"), Toast.LENGTH_SHORT).show();
             }
         }
     }
 
     /** Resolve the current chat Activity when a rewarded callback resumes after rotation. */
-    private static void openUrlForCurrentOwner(LevelPlayAdsHelper helper, String url) {
+    private static void openUrlForCurrentOwner(YandexAdsHelper helper, String url) {
         Activity owner = helper == null ? null : helper.getActivity();
         if (owner instanceof SupportChatActivity && !owner.isFinishing() && !owner.isDestroyed())
             ((SupportChatActivity) owner).openUrlInBrowser(url);
@@ -627,7 +627,7 @@ public class SupportChatActivity extends AppCompatActivity {
         if (!chatInitialized) { finish(); return; }
         resetUnreadCount();
         currentActiveRoom = roomUid; // تسجيل الدخول للمحادثة
-        if (levelPlayAdsHelper != null) levelPlayAdsHelper.onResume();
+        if (yandexAdsHelper != null) yandexAdsHelper.onResume();
     }
 
     @Override
@@ -649,8 +649,8 @@ public class SupportChatActivity extends AppCompatActivity {
         if (executorService != null) {
             executorService.shutdown();
         }
-        if (levelPlayAdsHelper != null) {
-            levelPlayAdsHelper.onDestroy();
+        if (yandexAdsHelper != null) {
+            yandexAdsHelper.onDestroy();
         }
     }
 
@@ -757,8 +757,8 @@ public class SupportChatActivity extends AppCompatActivity {
                         if (isAdmin) { // إذا كنت أنت المدير افتح الرابط فوراً
                             openUrlInBrowser(finalUrl);
                         } else { // المستخدم العادي يجبر على مشاهدة الإعلان
-                            if (levelPlayAdsHelper != null) {
-                                LevelPlayAdsHelper adsHelper = levelPlayAdsHelper;
+                            if (yandexAdsHelper != null) {
+                                YandexAdsHelper adsHelper = yandexAdsHelper;
                                 adsHelper.showAdDialog(finalUrl,
                                         pendingUrl -> openUrlForCurrentOwner(adsHelper, pendingUrl));
                             } else {
@@ -831,8 +831,8 @@ public class SupportChatActivity extends AppCompatActivity {
                         if (isAdmin) { // إذا كنت أنت المدير افتح الرابط فوراً
                             openUrlInBrowser(finalUrl);
                         } else { // المستخدم العادي يجبر على مشاهدة الإعلان
-                            if (levelPlayAdsHelper != null) {
-                                LevelPlayAdsHelper adsHelper = levelPlayAdsHelper;
+                            if (yandexAdsHelper != null) {
+                                YandexAdsHelper adsHelper = yandexAdsHelper;
                                 adsHelper.showAdDialog(finalUrl,
                                         pendingUrl -> openUrlForCurrentOwner(adsHelper, pendingUrl));
                             } else {

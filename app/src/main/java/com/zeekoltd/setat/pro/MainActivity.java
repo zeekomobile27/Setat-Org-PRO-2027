@@ -88,7 +88,7 @@ public class MainActivity extends AppCompatActivity {
     private String currentLang = "ar";
     private View mainContentView;
     
-    private LevelPlayAdsHelper levelPlayAdsHelper;
+    private YandexAdsHelper yandexAdsHelper;
     private final Handler subscriptionUiHandler = new Handler(Looper.getMainLooper());
     private final SubscriptionManager.StatusListener subscriptionStatusListener = this::onSubscriptionStatusChanged;
     private boolean promoDialogShowing;
@@ -148,8 +148,8 @@ public class MainActivity extends AppCompatActivity {
 
     public void refreshLanguageSmoothly() {
         applyLanguage();
-        if (levelPlayAdsHelper != null) {
-            levelPlayAdsHelper.setCurrentLanguage(currentLang);
+        if (yandexAdsHelper != null) {
+            yandexAdsHelper.setCurrentLanguage(currentLang);
         }
         int layoutDir = "en".equals(currentLang) ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL;
         getWindow().getDecorView().setLayoutDirection(layoutDir);
@@ -1368,22 +1368,22 @@ public class MainActivity extends AppCompatActivity {
         }
         // The shared helper may still hold the Activity reference of the
         // previously opened screen. Refresh it before trying to show a full-screen ad.
-        levelPlayAdsHelper = LevelPlayAdsHelper.getInstance(this);
+        yandexAdsHelper = YandexAdsHelper.getInstance(this);
         Intent intent = new Intent(this, targetActivity);
-        if (adSkipCounter == 0 && levelPlayAdsHelper != null && levelPlayAdsHelper.isInterstitialReady()) {
-            levelPlayAdsHelper.showInterstitialAd(() -> {
+        if (adSkipCounter == 0 && yandexAdsHelper != null && yandexAdsHelper.isInterstitialReady()) {
+            yandexAdsHelper.showInterstitialAd(() -> {
                 adSkipCounter = 1;
                 startActivity(intent);
                 overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
-                levelPlayAdsHelper.loadInterstitialAdSilent();
+                yandexAdsHelper.loadInterstitialAdSilent();
             }, AdFreePromoManager::onFullscreenAdClosed);
         } else {
             adSkipCounter++;
             if (adSkipCounter > 2) adSkipCounter = 0; 
             startActivity(intent);
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
-            if (levelPlayAdsHelper != null && !levelPlayAdsHelper.isInterstitialReady()) {
-                levelPlayAdsHelper.loadInterstitialAdSilent();
+            if (yandexAdsHelper != null && !yandexAdsHelper.isInterstitialReady()) {
+                yandexAdsHelper.loadInterstitialAdSilent();
             }
         }
     }
@@ -1437,7 +1437,7 @@ public class MainActivity extends AppCompatActivity {
             if (isFinishing() || isDestroyed()) return;
             subscriptionStatusChecked = true;
             if (!isPro && SubscriptionManager.getInstance().isStatusResolved()) initializeCommercialAds();
-            else if (isPro) LevelPlayAdsHelper.destroyInstance();
+            else if (isPro) YandexAdsHelper.destroyInstance();
             if (returningFromFullscreenAd && SubscriptionManager.getInstance().isStatusResolved()) {
                 subscriptionUiHandler.postDelayed(this::maybeShowAdFreePromo, 1500L);
             }
@@ -1446,7 +1446,7 @@ public class MainActivity extends AppCompatActivity {
         if (!savedLang.equals(currentLang)) {
             refreshLanguageSmoothly();
         }
-        if(levelPlayAdsHelper != null && !SubscriptionManager.getInstance().isProActive()) levelPlayAdsHelper.onResume();
+        if(yandexAdsHelper != null && !SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.onResume();
         if (playStoreExperience != null) {
             playStoreExperience.checkForRequiredUpdate();
             scheduleEligibleReviewRequest();
@@ -1457,17 +1457,17 @@ public class MainActivity extends AppCompatActivity {
 
     private void initializeCommercialAds() {
         if (SubscriptionManager.getInstance().isProActive() || !SubscriptionManager.getInstance().isStatusResolved() || isFinishing() || isDestroyed()) return;
-        levelPlayAdsHelper = LevelPlayAdsHelper.getInstance(this);
-        if (levelPlayAdsHelper == null) return;
-        levelPlayAdsHelper.setCurrentLanguage(currentLang);
-        if (!levelPlayAdsHelper.isInitialized()) {
-            levelPlayAdsHelper.initialize(() -> runOnUiThread(() -> {
-                if (!SubscriptionManager.getInstance().isProActive() && levelPlayAdsHelper != null) {
-                    levelPlayAdsHelper.loadInterstitialAdSilent();
+        yandexAdsHelper = YandexAdsHelper.getInstance(this);
+        if (yandexAdsHelper == null) return;
+        yandexAdsHelper.setCurrentLanguage(currentLang);
+        if (!yandexAdsHelper.isInitialized()) {
+            yandexAdsHelper.initialize(() -> runOnUiThread(() -> {
+                if (!SubscriptionManager.getInstance().isProActive() && yandexAdsHelper != null) {
+                    yandexAdsHelper.loadInterstitialAdSilent();
                 }
             }));
-        } else if (!levelPlayAdsHelper.isInterstitialReady() && !levelPlayAdsHelper.isInterstitialLoading()) {
-            levelPlayAdsHelper.loadInterstitialAdSilent();
+        } else if (!yandexAdsHelper.isInterstitialReady() && !yandexAdsHelper.isInterstitialLoading()) {
+            yandexAdsHelper.loadInterstitialAdSilent();
         }
     }
 
@@ -1475,8 +1475,8 @@ public class MainActivity extends AppCompatActivity {
         if (isFinishing() || isDestroyed()) return;
         updateSubscriptionButton(active);
         if (active) {
-            LevelPlayAdsHelper.destroyInstance();
-            levelPlayAdsHelper = null;
+            YandexAdsHelper.destroyInstance();
+            yandexAdsHelper = null;
             if (promoTimerRunnable != null) subscriptionUiHandler.removeCallbacks(promoTimerRunnable);
         } else if (subscriptionStatusChecked && SubscriptionManager.getInstance().isStatusResolved()) {
             initializeCommercialAds();
@@ -1575,7 +1575,7 @@ public class MainActivity extends AppCompatActivity {
         if (mAuth != null && authStateListener != null) {
             mAuth.removeAuthStateListener(authStateListener);
         }
-        if(levelPlayAdsHelper != null) levelPlayAdsHelper.onDestroy(); 
+        if(yandexAdsHelper != null) yandexAdsHelper.onDestroy(); 
         if(executorService != null) executorService.shutdown();
     }
     

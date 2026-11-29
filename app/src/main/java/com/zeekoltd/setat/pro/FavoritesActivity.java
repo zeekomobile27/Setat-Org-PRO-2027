@@ -76,7 +76,7 @@ public class FavoritesActivity extends AppCompatActivity {
     
     private String currentLang = "ar";
     private SharedPreferences langPrefs;
-    private LevelPlayAdsHelper levelPlayAdsHelper;
+    private YandexAdsHelper yandexAdsHelper;
     
     private DatabaseReference favRef;
     private DatabaseReference likesRef;
@@ -158,7 +158,7 @@ public class FavoritesActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (levelPlayAdsHelper != null && levelPlayAdsHelper.isShowingAdDialog()) return;
+                if (yandexAdsHelper != null && yandexAdsHelper.isShowingAdDialog()) return;
                 goBackToMain();
             }
         });
@@ -216,8 +216,8 @@ public class FavoritesActivity extends AppCompatActivity {
             ViewCompat.requestApplyInsets(appRootView);
         }
         
-        levelPlayAdsHelper = LevelPlayAdsHelper.getInstance(this);
-        levelPlayAdsHelper.setCurrentLanguage(currentLang);
+        yandexAdsHelper = YandexAdsHelper.getInstance(this);
+        yandexAdsHelper.setCurrentLanguage(currentLang);
         
         setsList = new ArrayList<>();
         viewPagerSets = findViewById(R.id.viewPagerSets);
@@ -268,7 +268,7 @@ public class FavoritesActivity extends AppCompatActivity {
 
         loadSetsFromCache();
 
-        if (!SubscriptionManager.getInstance().isProActive()) levelPlayAdsHelper.initialize(() -> runOnUiThread(() -> {}));
+        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> runOnUiThread(() -> {}));
     }
 
     private void setupGlobalFrameLayouts() {}
@@ -709,7 +709,7 @@ public class FavoritesActivity extends AppCompatActivity {
 
             holder.btnDownloadSet.setOnClickListener(v -> {
                 if (exoPlayer != null && exoPlayer.isPlaying()) toggleAudioPlayback(position);
-                levelPlayAdsHelper.showAdDialog(set.download_url, levelPlayAdsHelper::openDownloadUrl);
+                yandexAdsHelper.showAdDialog(set.download_url, yandexAdsHelper::openDownloadUrl);
             });
 
             holder.btnPlayPause.setOnClickListener(v -> toggleAudioPlayback(position));

@@ -9,7 +9,7 @@ import com.google.firebase.analytics.FirebaseAnalytics;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-// Firebase and AppMetrica SDK imports
+// Firebase and Yandex AppMetrica SDK imports
 import com.google.firebase.FirebaseApp;
 import io.appmetrica.analytics.AppMetrica;
 import io.appmetrica.analytics.AppMetricaConfig;
