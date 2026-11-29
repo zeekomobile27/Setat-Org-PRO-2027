@@ -68,6 +68,26 @@ public class YandexAdsHelper {
         }
     }
 
+    /** Apply a newly saved choice before any subsequent request or SDK initialization. */
+    public static void onConsentChanged(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        boolean accepted = AdsConsentManager.isAccepted(activity);
+        YandexAds.setUserConsent(accepted);
+        YandexAdsHelper helper = instance;
+        if (helper == null) return;
+        if (!accepted) {
+            helper.dismissAdDialog();
+            helper.destroyBanner();
+            helper.destroyInterstitial();
+            helper.destroyRewarded();
+            return;
+        }
+        if (SubscriptionManager.getInstance().isStatusResolved()
+                && !SubscriptionManager.getInstance().isProActive()) {
+            helper.initialize(null);
+        }
+    }
+
     // Official Yandex demo placements for testing the Yandex SDK integration.
     // Replace these with the production R-M-... placements supplied by Yandex Easy Monetization.
     public static final String INTERSTITIAL_AD_UNIT_ID = "R-M-20446210-1";
@@ -94,7 +114,11 @@ public class YandexAdsHelper {
         }
     };
     private static boolean commercialAdsBlocked() {
-        return SubscriptionManager.getInstance().isProActive();
+        Activity activity = instance == null ? null : instance.getActivity();
+        return SubscriptionManager.getInstance().isProActive()
+                || !SubscriptionManager.getInstance().isStatusResolved()
+                || activity == null
+                || !AdsConsentManager.isAccepted(activity);
     }
     private String currentLang = "ar";
 
@@ -148,7 +172,22 @@ public class YandexAdsHelper {
 
     public void initialize(OnAdsInitializedListener listener) {
         if (listener != null) pendingInitTasks.add(listener::onInitialized);
-        if (commercialAdsBlocked()) { executePendingTasks(); return; }
+        if (SubscriptionManager.getInstance().isProActive()) { pendingInitTasks.clear(); return; }
+        if (!AdsConsentManager.isAccepted(getActivity())) return;
+        if (!SubscriptionManager.getInstance().isStatusResolved()) {
+            if (!isSubscriptionGatePending) {
+                isSubscriptionGatePending = true;
+                SubscriptionManager.getInstance().checkSubscriptionStatus(isPro -> {
+                    isSubscriptionGatePending = false;
+                    if (isPro || !SubscriptionManager.getInstance().isStatusResolved()) {
+                        if (isPro) pendingInitTasks.clear();
+                        return;
+                    }
+                    initializeSdkAfterSubscriptionCheck();
+                });
+            }
+            return;
+        }
         if (isSdkInitialized || sdkInitialized) {
             isSdkInitialized = true;
             executePendingTasks();
@@ -179,9 +218,7 @@ public class YandexAdsHelper {
         isInitializing = true;
         Activity activity = getActivity();
         if (activity == null) { isInitializing = false; pendingInitTasks.clear(); return; }
-        boolean userConsent = activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-                .getBoolean("yandex_ads_consent", false);
-        YandexAds.setUserConsent(userConsent);
+        YandexAds.setUserConsent(AdsConsentManager.isAccepted(activity));
         YandexAds.initialize(activity.getApplicationContext(), () -> {
             sdkInitialized = true;
             isSdkInitialized = true;
@@ -664,6 +701,10 @@ public class YandexAdsHelper {
             return;
         }
         if (activity == null || !isActivityValid()) return;
+        if (!AdsConsentManager.isAccepted(activity)) {
+            showAdsPrivacyRequiredDialog(url, rewardListener);
+            return;
+        }
         if (isShowingAdDialog || isShowingRewardedAd || isDialogLoading) return;
 
         rewardedRequestGeneration++;
@@ -729,6 +770,38 @@ public class YandexAdsHelper {
         if (getWatchCooldownRemainingMs() > 0L) {
             startWatchCooldown(adDialog, watchBtnView, tvWatch);
         }
+    }
+
+    private void showAdsPrivacyRequiredDialog(String url, OnRewardEarnedListener rewardListener) {
+        Activity activity = getActivity();
+        if (activity == null || !isActivityValid()) return;
+        Dialog dialog = createBaseGlassDialog(activity, null, tr(
+                "إعلانات المكافأة غير متاحة بسبب اختيارك لخصوصية الإعلانات. يمكنك مراجعة اختيارك أو استخدام خيارات VIP.",
+                "Rewarded ads are unavailable because of your advertising privacy choice. You can review your choice or use VIP options."));
+        dialog.setCancelable(true);
+        LinearLayout content = dialog.findViewById(R.id.dialogDynamicContainer);
+        if (content == null) return;
+        addPrivacyActionButton(activity, content, tr("مراجعة خيارات الخصوصية", "Review privacy choices"), () -> {
+            safeDismissDialog(dialog);
+            AdsConsentManager.showDialog(activity, currentLang, () -> {
+                if (AdsConsentManager.isAccepted(activity)) showAdDialog(url, rewardListener);
+            });
+        });
+        addPrivacyActionButton(activity, content, tr("خيارات VIP", "VIP options"), () -> {
+            safeDismissDialog(dialog);
+            SubscriptionDialogHelper.show(activity, currentLang);
+        });
+        addPrivacyActionButton(activity, content, tr("إغلاق", "Close"), () -> safeDismissDialog(dialog));
+        safeShowDialog(dialog);
+    }
+
+    private void addPrivacyActionButton(Activity activity, LinearLayout content, String label, Runnable action) {
+        View button = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, content, false);
+        TextView text = button.findViewById(R.id.tvButtonText);
+        if (text != null) { text.setText(label); text.setSingleLine(false); }
+        button.setOnClickListener(v -> action.run());
+        content.addView(button, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private View.OnTouchListener createButtonTouchListener() {

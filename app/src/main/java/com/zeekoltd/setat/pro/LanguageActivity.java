@@ -128,11 +128,12 @@ public class LanguageActivity extends AppCompatActivity {
 
         if (isLanguageSelected && !savedLanguage.isEmpty()) {
             applyLanguage(savedLanguage);
-            if (isPrivacyAccepted) {
-                startInternetCheckActivity();
-            } else {
-                new Handler(Looper.getMainLooper()).postDelayed(this::showPrivacyPolicyDialog, 500);
-            }
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (AdsConsentManager.getState(this) == AdsConsentManager.State.UNKNOWN) {
+                    showAdsConsentThenContinue(isPrivacyAccepted);
+                } else if (isPrivacyAccepted) startInternetCheckActivity();
+                else showPrivacyPolicyDialog();
+            }, 500);
         } else {
             new Handler(Looper.getMainLooper()).postDelayed(this::showLanguageSelectionDialog, 500);
         }
@@ -225,7 +226,7 @@ public class LanguageActivity extends AppCompatActivity {
                 saveLanguage(selectedLanguage);
                 applyLanguage(selectedLanguage);
                 languageDialog.dismiss();
-                showPrivacyPolicyDialog();
+                showAdsConsentThenContinue(prefs.getBoolean(PRIVACY_ACCEPTED_KEY, false));
             } else {
                 Toast.makeText(LanguageActivity.this, "الرجاء اختيار لغة / Please choose a language", Toast.LENGTH_SHORT).show();
             }
@@ -233,6 +234,13 @@ public class LanguageActivity extends AppCompatActivity {
 
         languageDialog.setCancelable(false);
         languageDialog.show();
+    }
+
+    private void showAdsConsentThenContinue(boolean privacyAlreadyAccepted) {
+        AdsConsentManager.showDialog(this, currentLang, () -> {
+            if (privacyAlreadyAccepted) startInternetCheckActivity();
+            else showPrivacyPolicyDialog();
+        });
     }
 
     // 🌟 تحويل نافذة الخصوصية للزجاج الموحد 🌟

@@ -248,7 +248,7 @@ public class ProfileDialogHelper {
 
         if (btnAdPrivacy != null) {
             btnAdPrivacy.setOnClickListener(v ->
-                    activity.openUrlInBrowser("https://www.zeekoltd.com/privacy.html"));
+                    AdsConsentManager.showDialog(activity, currentLang, null));
         }
 
 
