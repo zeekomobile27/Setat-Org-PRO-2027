@@ -287,7 +287,7 @@ public class YandexAdsHelper {
     }
 
     private static void logDiagnostic(String event, String detail) {
-        if (BuildConfig.DEBUG) android.util.Log.d("YandexAds", event + " | " + detail);
+        // Diagnostic logging disabled in the production build.
     }
 
     private static String errorCode(AdRequestError error) {
