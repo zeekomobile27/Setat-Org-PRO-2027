@@ -596,13 +596,15 @@ public class YandexAdsHelper {
             @Override public void onAdClicked() { }
             @Override public void onAdImpression(@Nullable ImpressionData data) { }
             @Override public void onRewarded(@NonNull Reward reward) {
-                // Keep the download action pending until the fullscreen ad has fully closed.
-                handler.post(() -> {
+                // Record the real reward immediately on the main thread; either callback may arrive first.
+                Runnable earned = () -> {
                     if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd
                             || rewardedCompletionAd != ad || rewardEarnedForCurrentAd) return;
                     rewardEarnedForCurrentAd = true;
                     if (rewardedAdDismissed) scheduleEarnedRewardDelivery(ad);
-                });
+                };
+                if (Looper.myLooper() == Looper.getMainLooper()) earned.run();
+                else handler.post(earned);
             }
         });
 
@@ -624,11 +626,8 @@ public class YandexAdsHelper {
         rewardedAdDismissed = true;
         rewardedClosedAtMs = android.os.SystemClock.uptimeMillis();
         rewardedHostResumedAfterClose = isActivityResumed();
-        final Activity owner = getActivity();
         final long generation = rewardedRequestGeneration;
-        // Block only the host Activity, after the SDK has dismissed its ad.
-        // The transparent view consumes taps without changing the app's appearance.
-        blockRewardedHostTouches(owner);
+        // Dismissal alone does not authorize delivery or a touch blocker.
         dismissAdLoadingDialog();
         dismissCurrentAdPrompt();
         if (rewardEarnedForCurrentAd) {
@@ -652,25 +651,37 @@ public class YandexAdsHelper {
         rewardedActionDispatched = true;
         final Activity owner = getActivity();
         final long generation = rewardedRequestGeneration;
-        final long delay = Math.max(0L, 150L - (android.os.SystemClock.uptimeMillis() - rewardedClosedAtMs));
-        final long resumeDeadline = android.os.SystemClock.uptimeMillis() + delay + 3_000L;
+        final long deliverNotBefore = rewardedClosedAtMs + 150L;
+        final long resumeDeadline = Math.max(deliverNotBefore, android.os.SystemClock.uptimeMillis()) + 3_000L;
         Runnable delivery = new Runnable() {
             @Override public void run() {
                 handler.removeCallbacks(this);
                 if (instance != YandexAdsHelper.this || generation != rewardedRequestGeneration
                         || rewardedCompletionAd != ad) return;
                 if (owner == null || owner != getActivity() || !isActivityValid()
-                        || commercialAdsBlocked()) {
+                        || commercialAdsBlocked() || !rewardedAdDismissed || !rewardEarnedForCurrentAd
+                        || downloadDispatchedForCurrentRequest || TextUtils.isEmpty(pendingUrlAfterAd)
+                        || pendingUrlAfterAd.trim().isEmpty()) {
                     cancelCurrentRewardedFlow();
                     return;
                 }
                 if (!isActivityResumed()) {
+                    // Never block the host while waiting for it to return to the foreground.
+                    unblockRewardedHostTouches();
                     if (android.os.SystemClock.uptimeMillis() >= resumeDeadline) {
                         cancelCurrentRewardedFlow();
                     } else {
-                        pendingRewardedDelivery = this;
                         handler.postDelayed(this, 50L);
                     }
+                    return;
+                }
+                rewardedHostResumedAfterClose = true;
+                long remaining = deliverNotBefore - android.os.SystemClock.uptimeMillis();
+                if (remaining > 0L) {
+                    // Both the reward and dismissal are confirmed. Protect only the
+                    // existing 150ms delivery delay, not the late-reward/resume waits.
+                    blockRewardedHostTouches(owner);
+                    handler.postDelayed(this, remaining);
                     return;
                 }
                 final OnRewardEarnedListener listener = pendingRewardListener;
@@ -686,11 +697,15 @@ public class YandexAdsHelper {
             }
         };
         rewardedCompletionRunnable = delivery;
-        handler.postDelayed(delivery, delay);
+        // onResume may re-enter delivery, but deliverNotBefore is always enforced.
+        pendingRewardedDelivery = delivery;
+        delivery.run();
     }
 
     private void blockRewardedHostTouches(Activity owner) {
-        if (rewardedTouchBlocker != null || owner == null || !isActivityValid()) return;
+        if (rewardedTouchBlocker != null || owner == null || owner != getActivity()
+                || !isActivityResumed() || !rewardedAdDismissed || !rewardEarnedForCurrentAd
+                || !rewardedActionDispatched || downloadDispatchedForCurrentRequest) return;
         View decor = owner.getWindow().getDecorView();
         if (!(decor instanceof ViewGroup)) return;
         ViewGroup root = (ViewGroup) decor;
@@ -718,6 +733,10 @@ public class YandexAdsHelper {
         }
         rewardedAdDismissed = false;
         rewardedHostResumedAfterClose = false;
+        unblockRewardedHostTouches();
+    }
+
+    private void unblockRewardedHostTouches() {
         if (rewardedTouchBlocker != null) {
             View blocker = rewardedTouchBlocker;
             rewardedTouchBlocker = null;
