@@ -85,17 +85,8 @@ dependencies {
     implementation 'com.vanniktech:emoji-google:0.24.1'
     implementation 'nl.dionsegijn:konfetti-xml:2.2.0'
 
-    // Yandex Mobile Ads core and six selected adapters: Google AdMob,
-    // Unity Ads, InMobi, Pangle, Mintegral, and BIGO Ads (plus Yandex demand).
-    implementation 'com.yandex.android:mobileads:8.7.0'
-
-// Mediation adapters
-    implementation 'com.yandex.ads.mediation:mobileads-google-nextgen:1.6.0.0'
-    implementation 'com.yandex.ads.mediation:mobileads-unityads:4.20.0.2'
-    implementation 'com.yandex.ads.mediation:mobileads-inmobi:11.4.1.2'
-    implementation 'com.yandex.ads.mediation:mobileads-pangle:8.3.0.4.0'
-    implementation 'com.yandex.ads.mediation:mobileads-mintegral:17.1.81.2'
-    implementation 'com.yandex.ads.mediation:mobileads-bigoads:6.2.0.0'
+    // Official unified Yandex mediation build. Includes supported adapters transitively.
+    implementation 'com.yandex.android:mobileads-mediation:8.7.0.0'
 
 // AppMetrica Analytics
     implementation 'io.appmetrica.analytics:analytics:8.6.0'
