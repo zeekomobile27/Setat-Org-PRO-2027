@@ -15,6 +15,12 @@ dependencyResolutionManagement {
         mavenCentral()
         maven { url 'https://jitpack.io' }
         maven { url 'https://artifact.bytedance.com/repository/pangle' }
+        // Additional repositories required by the official unified mediation build.
+        maven { url 'https://android-sdk.is.com/' }
+        maven { url 'https://sdk.tapjoy.com/' }
+        maven { url 'https://artifactory.bidmachine.io/bidmachine' }
+        maven { url 'https://cboost.jfrog.io/artifactory/chartboost-ads/' }
+        maven { url 'https://dl.appnext.com/' }
         // Mintegral oversea SDK used by the Yandex mediation adapter.
         maven {
             url = uri("https://dl-maven-android.mintegral.com/repository/mbridge_android_sdk_oversea")
