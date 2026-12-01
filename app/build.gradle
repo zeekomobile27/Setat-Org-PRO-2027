@@ -19,7 +19,7 @@ android {
         // Keep API 24 as requested.
         minSdk 24
         targetSdk 37
-        versionCode 35
+        versionCode 30
         versionName "2027.pro"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
@@ -33,10 +33,9 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled true
-            // Keep resource shrinking enabled. Mintegral's dynamically looked-up
-            // resources are narrowly protected by res/raw/keep_mintegral.xml.
-            shrinkResources true
+            // TEMPORARY TEST ONLY: isolate R8 and resource shrinking.
+            minifyEnabled false
+            shrinkResources false
 
             proguardFiles getDefaultProguardFile(
                 'proguard-android-optimize.txt'
