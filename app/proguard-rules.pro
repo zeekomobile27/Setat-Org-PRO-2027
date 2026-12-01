@@ -60,3 +60,9 @@
 # RevenueCat's dependency contributes the SDK-specific consumer rules shown in
 # the merged configuration (enum names, Parcelable creators, and serialization).
 # Avoid an app-level keep-all rule so R8 can shrink and obfuscate unused SDK code.
+
+# Temporary mediation isolation test: preserve the SDK's adapter/discovery
+# namespace rather than disabling R8 globally or keeping entire ad SDKs.
+# Reassess these rules after identifying the exact failing adapter/entry point.
+-keep class com.yandex.mobile.ads.mediation.** { *; }
+-keep class com.monetization.ads.mediation.** { *; }
