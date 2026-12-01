@@ -103,7 +103,14 @@ jobs:
 
           aab_path, summary_path = sys.argv[1], sys.argv[2]
           with zipfile.ZipFile(aab_path) as bundle:
-              report = json.loads(bundle.read("BUNDLE-METADATA/com.android.tools/r8.json"))
+              report_name = "BUNDLE-METADATA/com.android.tools/r8.json"
+              if report_name not in bundle.namelist():
+                  message = "R8 metrics skipped: r8.json is not present in the AAB."
+                  print(message)
+                  with Path(summary_path).open("a", encoding="utf-8") as summary:
+                      summary.write(message + "\n")
+                  sys.exit(0)
+              report = json.loads(bundle.read(report_name))
           stats = report["stats"]
           metrics = {
               "DEX shrinking": 100.0 - stats["noShrinkingPercentage"],
