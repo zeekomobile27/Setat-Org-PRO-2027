@@ -1455,12 +1455,6 @@ public class MainActivity extends AppCompatActivity {
         // by authStateListener, avoiding duplicate image/database work on every resume.
     }
 
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) AdsDiagnosticReport.maybeShowAutomatically(this);
-    }
-
     private void initializeCommercialAds() {
         if (SubscriptionManager.getInstance().isProActive() || !SubscriptionManager.getInstance().isStatusResolved() || isFinishing() || isDestroyed()) return;
         yandexAdsHelper = YandexAdsHelper.getInstance(this);

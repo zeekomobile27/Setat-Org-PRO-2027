@@ -249,12 +249,6 @@ public class ProfileDialogHelper {
         if (btnAdPrivacy != null) {
             btnAdPrivacy.setOnClickListener(v ->
                     AdsConsentManager.showDialog(activity, currentLang, null));
-            // Temporary diagnostics: normal tap still opens the original privacy dialog.
-            btnAdPrivacy.setOnLongClickListener(v -> {
-                dialog.dismiss();
-                activity.getWindow().getDecorView().post(() -> AdsDiagnosticReport.show(activity));
-                return true;
-            });
         }
 
 
