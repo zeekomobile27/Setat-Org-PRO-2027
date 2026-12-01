@@ -87,9 +87,14 @@ dependencies {
 
     // Official unified Yandex mediation build. Includes supported adapters transitively.
     implementation('com.yandex.android:mobileads-mediation:8.7.0.0') {
-        // Temporarily omit only adapters with unresolved legacy ExoPlayer references.
+        // Omit only Chartboost and Moloco, which reference legacy ExoPlayer.
+        // Native Yandex adapters:
         exclude group: 'com.yandex.ads.mediation', module: 'mobileads-chartboost'
         exclude group: 'com.yandex.ads.mediation', module: 'mobileads-moloco'
+        // Additional adapters and SDK brought in by mobileads-extras:
+        exclude group: 'com.unity3d.ads-mediation', module: 'chartboost-adapter'
+        exclude group: 'com.unity3d.ads-mediation', module: 'moloco-adapter'
+        exclude group: 'com.chartboost', module: 'chartboost-sdk'
     }
 
 // AppMetrica Analytics
