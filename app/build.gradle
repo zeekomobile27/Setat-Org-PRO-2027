@@ -19,7 +19,7 @@ android {
         // Keep API 24 as requested.
         minSdk 24
         targetSdk 37
-        versionCode 30
+        versionCode 35
         versionName "2027.pro"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
@@ -33,8 +33,9 @@ android {
 
     buildTypes {
         release {
-            // TEMPORARY TEST ONLY: isolate R8 and resource shrinking.
-            minifyEnabled false
+            minifyEnabled true
+            // Isolation test: keep DEX shrinking, obfuscation and optimization enabled.
+            // Preserve all resources while investigating mediation runtime failures.
             shrinkResources false
 
             proguardFiles getDefaultProguardFile(

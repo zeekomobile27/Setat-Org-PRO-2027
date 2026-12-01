@@ -1,10 +1,3 @@
-# TEMPORARY TEST ONLY. Gradle disables R8 for this release build.
-# These flags also disable the three main R8 transformations if R8 is enabled
-# while this test rule file is in use. Restore the production file after testing.
--dontshrink
--dontoptimize
--dontobfuscate
-
 # Keep stack traces readable; these attributes do not keep whole app classes.
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,EnclosingMethod,InnerClasses
 
