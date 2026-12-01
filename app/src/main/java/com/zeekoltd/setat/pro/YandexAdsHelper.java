@@ -77,6 +77,7 @@ public class YandexAdsHelper {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         boolean accepted = AdsConsentManager.isAccepted(activity);
         YandexAds.setUserConsent(accepted);
+        if (!accepted) AdsDiagnosticReport.clear();
         YandexAdsHelper helper = instance;
         if (helper == null) return;
         if (!accepted) {
@@ -111,6 +112,7 @@ public class YandexAdsHelper {
     private long initGeneration;
     private final SubscriptionManager.StatusListener subscriptionListener = active -> {
         if (active) {
+            AdsDiagnosticReport.clear();
             pendingInitTasks.clear();
             initGeneration++;
             isSubscriptionGatePending = false;
@@ -220,6 +222,7 @@ public class YandexAdsHelper {
         }
         if (isSdkInitialized || sdkInitialized) {
             isSdkInitialized = true;
+            AdsDiagnosticReport.observeExistingInitialization(getActivity());
             executePendingTasks();
             return;
         }
@@ -237,6 +240,7 @@ public class YandexAdsHelper {
         }
         if (isSdkInitialized || sdkInitialized) {
             isSdkInitialized = true;
+            AdsDiagnosticReport.observeExistingInitialization(getActivity());
             executePendingTasks();
             return;
         }
@@ -244,6 +248,7 @@ public class YandexAdsHelper {
         isInitializing = true;
         ++initGeneration;
         YandexAds.setUserConsent(AdsConsentManager.isAccepted(activity));
+        AdsDiagnosticReport.initStarted(activity);
         logDiagnostic("INIT", "started after resolved VIP and accepted consent");
         try {
             YandexAds.initialize(activity.getApplicationContext(), () -> {
@@ -252,6 +257,7 @@ public class YandexAdsHelper {
                     isSdkInitialized = true;
                     isInitializing = false;
                     logDiagnostic("INIT", "initialized");
+                    AdsDiagnosticReport.initFinished(getActivity(), true);
                     // The SDK init cannot be cancelled once started. The pending queue is
                     // cleared on pause/revocation and contains only work for the current owner.
                     executePendingTasks();
@@ -261,6 +267,7 @@ public class YandexAdsHelper {
             isInitializing = false;
             pendingInitTasks.clear();
             logDiagnostic("INIT_FAIL", error.getClass().getSimpleName());
+            AdsDiagnosticReport.initFinished(getActivity(), false);
         }
     }
 
@@ -293,7 +300,7 @@ public class YandexAdsHelper {
     }
 
     private static void logDiagnostic(String event, String detail) {
-        // Diagnostic logging disabled in the production build.
+        AdsDiagnosticReport.record(event, detail);
     }
 
     private static String errorCode(AdRequestError error) {
@@ -357,6 +364,7 @@ public class YandexAdsHelper {
         Activity activity = getActivity();
         if (activity == null || !isActivityResumed()) { reloadInterstitialOnResume = true; return; }
         isInterstitialLoading = true;
+        logDiagnostic("INTERSTITIAL_REQUEST", "started");
         reloadInterstitialOnResume = false;
         final long requestGeneration = ++interstitialRequestGeneration;
         if (interstitialAdLoader == null) interstitialAdLoader = new InterstitialAdLoader(activity.getApplicationContext());
@@ -413,7 +421,7 @@ public class YandexAdsHelper {
             }
             @Override public void onAdDismissed() { finish(true); }
             @Override public void onAdClicked() { }
-            @Override public void onAdImpression(@Nullable ImpressionData data) { }
+            @Override public void onAdImpression(@Nullable ImpressionData data) { AdsDiagnosticReport.impression("INTERSTITIAL", data); }
         });
         try {
             ad.show(activity);
@@ -594,13 +602,14 @@ public class YandexAdsHelper {
             }
 
             @Override public void onAdClicked() { }
-            @Override public void onAdImpression(@Nullable ImpressionData data) { }
+            @Override public void onAdImpression(@Nullable ImpressionData data) { AdsDiagnosticReport.impression("REWARDED", data); }
             @Override public void onRewarded(@NonNull Reward reward) {
                 // Record the real reward immediately on the main thread; either callback may arrive first.
                 Runnable earned = () -> {
                     if (showGeneration != rewardedRequestGeneration || !isShowingRewardedAd
                             || rewardedCompletionAd != ad || rewardEarnedForCurrentAd) return;
                     rewardEarnedForCurrentAd = true;
+                    logDiagnostic("REWARD", "earned");
                     if (rewardedAdDismissed) scheduleEarnedRewardDelivery(ad);
                 };
                 if (Looper.myLooper() == Looper.getMainLooper()) earned.run();
@@ -624,6 +633,7 @@ public class YandexAdsHelper {
     private void finishRewardedAd(RewardedAd ad) {
         if (rewardedAdDismissed || rewardedCompletionAd != ad) return;
         rewardedAdDismissed = true;
+        logDiagnostic("REWARDED_DISMISSED", "closed");
         rewardedClosedAtMs = android.os.SystemClock.uptimeMillis();
         rewardedHostResumedAfterClose = isActivityResumed();
         final long generation = rewardedRequestGeneration;
@@ -888,9 +898,10 @@ public class YandexAdsHelper {
                 }
             }
             @Override public void onAdClicked() { }
-            @Override public void onImpression(@Nullable ImpressionData data) { }
+            @Override public void onImpression(@Nullable ImpressionData data) { AdsDiagnosticReport.impression("BANNER", data); }
         });
         container.addView(mBannerAdView);
+        logDiagnostic("BANNER_REQUEST", "started");
         mBannerAdView.loadAd(new AdRequest.Builder(BANNER_AD_UNIT_ID).build());
     }
 
