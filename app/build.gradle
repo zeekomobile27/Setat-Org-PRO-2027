@@ -19,7 +19,7 @@ android {
         // Keep API 24 as requested.
         minSdk 24
         targetSdk 37
-        versionCode 37
+        versionCode 39
         versionName "2027.pro"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
@@ -36,9 +36,15 @@ android {
             minifyEnabled true
             shrinkResources true
 
+            // Narrow experiment: replace only the AppLovin SDK consumer rules.
+            // The audited replacements restore all other rules from build 175.
+            optimization.keepRules {
+                ignoreFrom('com.applovin:applovin-sdk')
+            }
+
             proguardFiles getDefaultProguardFile(
                 'proguard-android-optimize.txt'
-            ), 'proguard-rules.pro'
+            ), 'proguard-rules.pro', 'r8-applovin-private-optimization.pro'
         }
     }
 
