@@ -61,8 +61,11 @@
 # the merged configuration (enum names, Parcelable creators, and serialization).
 # Avoid an app-level keep-all rule so R8 can shrink and obfuscate unused SDK code.
 
-# Temporary mediation isolation test: preserve the SDK's adapter/discovery
-# namespace rather than disabling R8 globally or keeping entire ad SDKs.
-# Reassess these rules after identifying the exact failing adapter/entry point.
--keep class com.yandex.mobile.ads.mediation.** { *; }
--keep class com.monetization.ads.mediation.** { *; }
+# BIGO 6.2.0.0: exact adapter entry points verified in the release DEX.
+# Other adapter entry points and SDK internals are protected by the merged
+# dependency consumer rules. Do not keep the entire mediation namespace.
+-keep class com.yandex.mobile.ads.mediation.appopen.BigoAdsAppOpenAdAdapter { *; }
+-keep class com.yandex.mobile.ads.mediation.banner.BigoAdsBannerAdapter { *; }
+-keep class com.yandex.mobile.ads.mediation.interstitial.BigoAdsInterstitialAdapter { *; }
+-keep class com.yandex.mobile.ads.mediation.nativeads.BigoAdsNativeAdapter { *; }
+-keep class com.yandex.mobile.ads.mediation.rewarded.BigoAdsRewardedAdapter { *; }

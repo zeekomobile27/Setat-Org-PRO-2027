@@ -19,7 +19,7 @@ android {
         // Keep API 24 as requested.
         minSdk 24
         targetSdk 37
-        versionCode 35
+        versionCode 36
         versionName "2027.pro"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
@@ -34,9 +34,7 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            // Isolation test: keep DEX shrinking, obfuscation and optimization enabled.
-            // Preserve all resources while investigating mediation runtime failures.
-            shrinkResources false
+            shrinkResources true
 
             proguardFiles getDefaultProguardFile(
                 'proguard-android-optimize.txt'
