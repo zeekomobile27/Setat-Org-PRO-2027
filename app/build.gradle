@@ -86,7 +86,11 @@ dependencies {
     implementation 'nl.dionsegijn:konfetti-xml:2.2.0'
 
     // Official unified Yandex mediation build. Includes supported adapters transitively.
-    implementation 'com.yandex.android:mobileads-mediation:8.7.0.0'
+    implementation('com.yandex.android:mobileads-mediation:8.7.0.0') {
+        // Temporarily omit only adapters with unresolved legacy ExoPlayer references.
+        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-chartboost'
+        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-moloco'
+    }
 
 // AppMetrica Analytics
     implementation 'io.appmetrica.analytics:analytics:8.6.0'
