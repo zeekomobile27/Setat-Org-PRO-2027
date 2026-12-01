@@ -83,7 +83,7 @@ public class YandexAdsHelper {
             helper.pendingInitTasks.clear();
             helper.initGeneration++;
             helper.dismissAdDialog();
-            helper.destroyBanner();
+            helper.suspendBanner();
             helper.destroyInterstitial();
             helper.destroyRewarded();
             return;
@@ -91,6 +91,7 @@ public class YandexAdsHelper {
         if (SubscriptionManager.getInstance().isStatusResolved()
                 && !SubscriptionManager.getInstance().isProActive()) {
             helper.initialize(null);
+            if (helper.getActivity() == activity) helper.resumeBanner();
         }
     }
 
@@ -122,6 +123,7 @@ public class YandexAdsHelper {
                 && !isSdkInitialized && !isInitializing && !isSubscriptionGatePending) {
             initializeSdkAfterSubscriptionCheck();
         }
+        if (!active) resumeBanner();
     };
     private static boolean commercialAdsBlocked() {
         Activity activity = instance == null ? null : instance.getActivity();
@@ -162,8 +164,13 @@ public class YandexAdsHelper {
     private View rewardedTouchBlocker;
     private BannerAdView mBannerAdView;
     private FrameLayout bannerContainer;
+    private ImageView bannerPlaceholder;
     private Runnable bannerRetryRunnable;
     private int bannerRetryCount;
+    private long bannerRetryAtMs;
+    private boolean bannerHasAd;
+    private boolean bannerLoading;
+    private static final int MAX_BANNER_RETRIES = 2;
     private boolean isDialogLoading;
     private boolean isDialogTimedOut;
     private Dialog adLoadingDialog;
@@ -845,68 +852,166 @@ public class YandexAdsHelper {
         isDialogTimedOut = false;
     }
 
+    // Register the original banner slot even if SDK/subscription initialization is pending.
+    // The registered slot is retained during a temporary pause, but not across host changes.
     public void loadBannerAd(FrameLayout container, ImageView placeholder) {
-        if (commercialAdsBlocked()) {
-            if (container != null) container.setVisibility(View.GONE);
-            if (placeholder != null) placeholder.setVisibility(View.GONE);
+        if (container == null || !isActivityValid()) return;
+        if (bannerContainer != container) {
+            destroyBanner();
+            bannerContainer = container;
+            bannerPlaceholder = placeholder;
+        }
+        resumeBanner();
+    }
+
+    private void resumeBanner() {
+        if (bannerContainer == null || !isActivityResumed()) return;
+        Activity activity = getActivity();
+        if (activity == null || SubscriptionManager.getInstance().isProActive()
+                || !AdsConsentManager.isAccepted(activity)) {
+            suspendBanner();
             return;
         }
-        Activity activity = getActivity();
-        if (activity == null || !isActivityResumed() || !isSdkInitialized || container == null) return;
-        if (mBannerAdView != null && bannerContainer == container) return;
-        destroyBanner();
-        container.setVisibility(View.VISIBLE);
-        if (placeholder != null) placeholder.setVisibility(View.VISIBLE);
-        bannerRetryCount = 0;
-        mBannerAdView = new BannerAdView(activity);
-        bannerContainer = container;
-        // Match the reference app's adaptive inline banner size and the existing 350x50dp slot.
-        mBannerAdView.setAdSize(BannerAdSize.inline(activity, 350, 50));
-        mBannerAdView.setBannerAdEventListener(new BannerAdEventListener() {
+        if (!SubscriptionManager.getInstance().isStatusResolved()
+                || !isSdkInitialized) {
+            // Do not request ads until subscription and consent checks and SDK init complete.
+            initialize(this::resumeBanner);
+            return;
+        }
+        if (commercialAdsBlocked()) {
+            suspendBanner();
+            return;
+        }
+        bannerContainer.setVisibility(View.VISIBLE);
+        if (mBannerAdView != null) {
+            updateBannerVisibility();
+            scheduleBannerRetry();
+            return;
+        }
+        final FrameLayout ownerContainer = bannerContainer;
+        final BannerAdView adView = new BannerAdView(activity);
+        mBannerAdView = adView;
+        bannerHasAd = false;
+        bannerLoading = false;
+        // Preserve the existing 350x50dp slot and inline ad format.
+        adView.setAdSize(BannerAdSize.inline(activity, 350, 50));
+        adView.setVisibility(View.INVISIBLE);
+        adView.setBannerAdEventListener(new BannerAdEventListener() {
             @Override public void onAdLoaded() {
-                if (commercialAdsBlocked()) { destroyBanner(); return; }
-                if (placeholder != null) placeholder.setVisibility(View.GONE);
+                if (!isCurrentBanner(activity, ownerContainer, adView)) return;
+                if (commercialAdsBlocked()) { suspendBanner(); return; }
+                bannerLoading = false;
+                bannerHasAd = true;
                 bannerRetryCount = 0;
-                if (bannerRetryRunnable != null) handler.removeCallbacks(bannerRetryRunnable);
+                bannerRetryAtMs = 0L;
+                cancelBannerRetry();
+                if (isActivityResumed()) updateBannerVisibility();
                 logDiagnostic("BANNER", "loaded");
             }
             @Override public void onAdFailedToLoad(@NonNull AdRequestError error) {
-                if (placeholder != null) placeholder.setVisibility(View.VISIBLE);
+                if (!isCurrentBanner(activity, ownerContainer, adView)) return;
+                if (commercialAdsBlocked()) { suspendBanner(); return; }
+                bannerLoading = false;
                 logLoadError("BANNER_LOAD", error);
-                if (bannerRetryRunnable != null) handler.removeCallbacks(bannerRetryRunnable);
-                if (bannerRetryCount < 2) {
+                // SDK 8.7 can keep displaying the previous creative after a refresh fails.
+                // Do not cover a previously loaded ad or force another refresh.
+                if (bannerHasAd) return;
+                if (isActivityResumed()) updateBannerVisibility();
+                if (bannerRetryAtMs == 0L && bannerRetryCount < MAX_BANNER_RETRIES) {
                     long delay = bannerRetryCount == 0 ? 60_000L : 120_000L;
-                    bannerRetryCount++;
-                    bannerRetryRunnable = () -> {
-                        if (!commercialAdsBlocked() && mBannerAdView != null && isActivityResumed()) {
-                            mBannerAdView.loadAd(new AdRequest.Builder(BANNER_AD_UNIT_ID).build());
-                        }
-                    };
-                    handler.postDelayed(bannerRetryRunnable, delay);
-                } else {
-                    bannerRetryCount = 0;
+                    bannerRetryAtMs = android.os.SystemClock.elapsedRealtime() + delay;
                 }
+                scheduleBannerRetry();
             }
             @Override public void onAdClicked() { }
-            @Override public void onImpression(@Nullable ImpressionData data) { }
+            @Override public void onImpression(@Nullable ImpressionData data) {
+                if (isCurrentBanner(activity, ownerContainer, adView)) {
+                    logDiagnostic("BANNER", "impression");
+                }
+            }
         });
-        container.addView(mBannerAdView);
-        mBannerAdView.loadAd(new AdRequest.Builder(BANNER_AD_UNIT_ID).build());
+        ownerContainer.addView(adView);
+        updateBannerVisibility();
+        requestBannerAd();
+    }
+
+    private boolean isCurrentBanner(Activity owner, FrameLayout container, BannerAdView adView) {
+        return owner == getActivity() && isActivityValid()
+                && container == bannerContainer && adView == mBannerAdView;
+    }
+
+    private void updateBannerVisibility() {
+        if (bannerContainer == null || mBannerAdView == null) return;
+        if (bannerHasAd) {
+            if (bannerPlaceholder != null) bannerPlaceholder.setVisibility(View.GONE);
+            mBannerAdView.setVisibility(View.VISIBLE);
+        } else {
+            mBannerAdView.setVisibility(View.INVISIBLE);
+            if (bannerPlaceholder != null) bannerPlaceholder.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void requestBannerAd() {
+        if (!isActivityResumed() || commercialAdsBlocked() || !isSdkInitialized
+                || mBannerAdView == null || bannerHasAd || bannerLoading) return;
+        bannerLoading = true;
+        try {
+            mBannerAdView.loadAd(new AdRequest.Builder(BANNER_AD_UNIT_ID).build());
+        } catch (RuntimeException error) {
+            bannerLoading = false;
+            logDiagnostic("BANNER_LOAD", error.getClass().getSimpleName());
+            // Keep the placeholder. Do not loop on an unexpected SDK exception.
+        }
+    }
+
+    private void scheduleBannerRetry() {
+        if (bannerRetryRunnable != null || bannerRetryAtMs == 0L
+                || bannerRetryCount >= MAX_BANNER_RETRIES || bannerHasAd || bannerLoading
+                || !isActivityResumed() || commercialAdsBlocked() || mBannerAdView == null) return;
+        final Activity owner = getActivity();
+        final FrameLayout container = bannerContainer;
+        final BannerAdView adView = mBannerAdView;
+        bannerRetryRunnable = new Runnable() {
+            @Override public void run() {
+                if (bannerRetryRunnable != this) return;
+                bannerRetryRunnable = null;
+                if (!isCurrentBanner(owner, container, adView) || !isActivityResumed()
+                        || commercialAdsBlocked() || bannerHasAd || bannerLoading) return;
+                bannerRetryAtMs = 0L;
+                bannerRetryCount++;
+                requestBannerAd();
+            }
+        };
+        long remaining = Math.max(0L, bannerRetryAtMs - android.os.SystemClock.elapsedRealtime());
+        handler.postDelayed(bannerRetryRunnable, remaining);
+    }
+
+    // On consent withdrawal, destroy the SDK view and keep only the local slot reference.
+    private void suspendBanner() {
+        cancelBannerRetry();
+        bannerRetryAtMs = 0L;
+        bannerRetryCount = 0;
+        bannerHasAd = false;
+        bannerLoading = false;
+        final BannerAdView oldView = mBannerAdView;
+        mBannerAdView = null; // Invalidate stale callbacks before destroying the view.
+        if (bannerContainer != null) bannerContainer.setVisibility(View.GONE);
+        if (bannerPlaceholder != null) bannerPlaceholder.setVisibility(View.GONE);
+        if (oldView != null) {
+            oldView.setBannerAdEventListener(null);
+            if (bannerContainer != null) bannerContainer.removeView(oldView);
+            oldView.destroy();
+        }
     }
 
     public void destroyBanner() {
-        if (bannerContainer != null) bannerContainer.setVisibility(View.GONE);
-        if (bannerRetryRunnable != null) {
-            handler.removeCallbacks(bannerRetryRunnable);
-            bannerRetryRunnable = null;
-        }
-        if (mBannerAdView != null) {
-            if (bannerContainer != null) bannerContainer.removeView(mBannerAdView);
-            mBannerAdView.setBannerAdEventListener(null);
-            mBannerAdView.destroy();
-            mBannerAdView = null;
-            bannerContainer = null;
-        }
+        suspendBanner();
+        bannerContainer = null;
+        bannerPlaceholder = null;
+    }
+
+    public void destroyBannerForOwner(Activity owner) {
+        if (owner == getActivity()) destroyBanner();
     }
 
     // ============================================================
@@ -1455,6 +1560,7 @@ public class YandexAdsHelper {
         }
         executePendingTasks();
         if (reloadInterstitialOnResume && !commercialAdsBlocked()) loadInterstitialAdSilent();
+        resumeBanner();
     }
 
     private void invalidateInterstitialLoad() {

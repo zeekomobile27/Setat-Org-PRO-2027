@@ -214,15 +214,7 @@ public class OrgPianoActivity extends AppCompatActivity {
         // 🚀 تهيئة نظام الإعلانات وتحميل البانر فقط
         yandexAdsHelper = YandexAdsHelper.getInstance(this);
         yandexAdsHelper.setCurrentLanguage(currentLang);
-        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> {
-            runOnUiThread(() -> {
-                FrameLayout bannerContainer = findViewById(R.id.adBannerContainer);
-                if (bannerContainer != null && bannerContainer.getChildCount() > 0) {
-                    ImageView placeholder = (ImageView) bannerContainer.getChildAt(0);
-                    yandexAdsHelper.loadBannerAd(bannerContainer, placeholder);
-                }
-            });
-        });
+        // Banner initialization is handled after this Activity is actually resumed.
 
         // 🚀 ربط زر هاتف الرجوع
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -281,6 +273,22 @@ public class OrgPianoActivity extends AppCompatActivity {
         if (pianoView != null && engineReady) {
             pianoView.setTouchEnabled(true);
         }
+        // The lifecycle is not necessarily RESUMED inside Activity.onResume itself.
+        FrameLayout bannerContainer = findViewById(R.id.adBannerContainer);
+        if (bannerContainer != null) bannerContainer.post(() -> {
+            if (isFinishing() || isDestroyed()
+                    || getLifecycle().getCurrentState() != androidx.lifecycle.Lifecycle.State.RESUMED) return;
+            if (SubscriptionManager.getInstance().isProActive()) {
+                bannerContainer.setVisibility(View.GONE);
+                return;
+            }
+            yandexAdsHelper = YandexAdsHelper.getInstance(this);
+            yandexAdsHelper.setCurrentLanguage(currentLang);
+            if (bannerContainer.getChildCount() > 0
+                    && bannerContainer.getChildAt(0) instanceof ImageView) {
+                yandexAdsHelper.loadBannerAd(bannerContainer, (ImageView) bannerContainer.getChildAt(0));
+            }
+        });
     }
 
     // 🚀 التنظيف والموت السريري للتطبيق عند الإغلاق التام
@@ -299,7 +307,7 @@ public class OrgPianoActivity extends AppCompatActivity {
             audioEngine = null;
         }
         if (yandexAdsHelper != null) {
-            yandexAdsHelper.destroyBanner();
+            yandexAdsHelper.destroyBannerForOwner(this);
         }
         engineReady = false;
     }
