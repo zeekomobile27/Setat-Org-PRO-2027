@@ -36,15 +36,10 @@ android {
             minifyEnabled true
             shrinkResources true
 
-            // Narrow experiment: replace only the AppLovin SDK consumer rules.
-            // The audited replacements restore all other rules from build 175.
-            optimization.keepRules {
-                ignoreFrom('com.applovin:applovin-sdk')
-            }
-
+            // Preserve all original SDK consumer rules.
             proguardFiles getDefaultProguardFile(
                 'proguard-android-optimize.txt'
-            ), 'proguard-rules.pro', 'r8-applovin-private-optimization.pro'
+            ), 'proguard-rules.pro'
         }
     }
 
@@ -101,6 +96,22 @@ dependencies {
         exclude group: 'com.unity3d.ads-mediation', module: 'chartboost-adapter'
         exclude group: 'com.unity3d.ads-mediation', module: 'moloco-adapter'
         exclude group: 'com.chartboost', module: 'chartboost-sdk'
+
+        // Remove complete low-priority network integrations instead of overriding
+        // their consumer rules. Retain mobileads-extras and the primary adapters.
+        // AppLovin, Liftoff (Vungle), and VK (myTarget): both mediation paths.
+        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-applovin'
+        exclude group: 'com.unity3d.ads-mediation', module: 'applovin-adapter'
+        exclude group: 'com.applovin', module: 'applovin-sdk'
+        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-vungle'
+        exclude group: 'com.unity3d.ads-mediation', module: 'vungle-adapter'
+        exclude group: 'com.vungle', module: 'vungle-ads'
+        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-mytarget'
+        exclude group: 'com.unity3d.ads-mediation', module: 'mytarget-adapter'
+        exclude group: 'com.my.target', module: 'mytarget-sdk'
+        // BidMachine enters through mobileads-extras / LevelPlay.
+        exclude group: 'com.unity3d.ads-mediation', module: 'bidmachine-adapter'
+        exclude group: 'io.bidmachine', module: 'ads'
     }
 
 // AppMetrica Analytics
