@@ -100,7 +100,7 @@ public class DialogHelper {
         return dialog;
     }
 
-    public static void showLanguageDialog(final MainActivity activity, final String lang, final YandexAdsHelper ads) {
+    public static void showLanguageDialog(final MainActivity activity, final String lang, final LevelPlayAdsManager ads) {
         float d = activity.getResources().getDisplayMetrics().density;
         
         RadioGroup group = new RadioGroup(activity);
@@ -219,7 +219,7 @@ public class DialogHelper {
             tvYesText.setText(tr(lang, "نعم", "Yes"));
             tvYesText.setTextColor(Color.parseColor("#FF4C4C"));
         }
-        btnYesView.setOnClickListener(v -> { YandexAdsHelper.destroyInstance(); activity.finish(); });
+        btnYesView.setOnClickListener(v -> { LevelPlayAdsManager.destroyInstance(); activity.finish(); });
 
         View btnNoView = LayoutInflater.from(activity).inflate(R.layout.item_dialog_button, null);
         TextView tvNoText = btnNoView.findViewById(R.id.tvButtonText);
@@ -349,7 +349,7 @@ public class DialogHelper {
         btnChangeLangLogin.setOnClickListener(v -> {
             if (context instanceof MainActivity) {
                 dialog.dismiss();
-                YandexAdsHelper ads = YandexAdsHelper.getInstance((MainActivity) context);
+                LevelPlayAdsManager ads = LevelPlayAdsManager.getInstance((MainActivity) context);
                 showLanguageDialog((MainActivity) context, lang, ads);
             }
         });

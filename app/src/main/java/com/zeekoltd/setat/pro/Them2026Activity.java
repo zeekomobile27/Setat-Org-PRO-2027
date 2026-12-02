@@ -65,7 +65,7 @@ public class Them2026Activity extends AppCompatActivity {
 
     private String currentLang = "ar";
     private SharedPreferences langPrefs;
-    private YandexAdsHelper yandexAdsHelper;
+    private LevelPlayAdsManager adsManager;
 
     private DatabaseReference setsRef;
     private FirebaseAuth mAuth;
@@ -126,7 +126,7 @@ public class Them2026Activity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (yandexAdsHelper != null && yandexAdsHelper.isShowingAdDialog()) return;
+                if (adsManager != null && adsManager.isShowingAdDialog()) return;
                 goBackToMain();
             }
         });
@@ -236,8 +236,8 @@ public class Them2026Activity extends AppCompatActivity {
             ViewCompat.requestApplyInsets(appRootView);
         }
 
-        yandexAdsHelper = YandexAdsHelper.getInstance(this);
-        yandexAdsHelper.setCurrentLanguage(currentLang);
+        adsManager = LevelPlayAdsManager.getInstance(this);
+        adsManager.setCurrentLanguage(currentLang);
 
         themesList = new ArrayList<>();
         viewPagerSets = findViewById(R.id.viewPagerSets);
@@ -292,9 +292,9 @@ public class Them2026Activity extends AppCompatActivity {
         loadThemesFromCache();
         loadThemesFromFirebase();
 
-        if (!SubscriptionManager.getInstance().isProActive()) yandexAdsHelper.initialize(() -> {
+        if (!SubscriptionManager.getInstance().isProActive()) adsManager.initialize(() -> {
             runOnUiThread(() -> {
-                yandexAdsHelper.loadInterstitialAdSilent();
+                adsManager.loadInterstitialAdSilent();
             });
         });
     }
@@ -657,7 +657,7 @@ public class Them2026Activity extends AppCompatActivity {
             }
 
             holder.btnDownloadSet.setOnClickListener(v -> {
-                yandexAdsHelper.showAdDialog(theme.download_url, yandexAdsHelper::openDownloadUrl);
+                adsManager.showAdDialog(theme.download_url, adsManager::openDownloadUrl);
             });
         }
 

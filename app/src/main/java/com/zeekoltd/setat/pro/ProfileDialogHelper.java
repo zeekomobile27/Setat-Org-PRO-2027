@@ -256,15 +256,6 @@ public class ProfileDialogHelper {
             DialogHelper.showAboutDialog(activity, currentLang);
         });
 
-        // Developer-only entry: normal About / privacy actions remain unchanged.
-        if (AdsDiagnosticReport.isDeveloper()) {
-            tvDev.setOnLongClickListener(v -> {
-                if (!AdsDiagnosticReport.isDeveloper()) return false;
-                dialog.dismiss();
-                activity.getWindow().getDecorView().post(() -> AdsDiagnosticReport.show(activity));
-                return true;
-            });
-        }
         dialog.show();
     }
 

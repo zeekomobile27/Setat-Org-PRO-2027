@@ -30,12 +30,7 @@ public final class AdsConsentManager {
     private AdsConsentManager() { }
 
     public static State getState(Context context) {
-        // Deliberately ignore the obsolete yandex_ads_consent boolean. It was not
-        // recorded through an explicit choice in this app and cannot prove consent.
         android.content.SharedPreferences preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        if (preferences.contains("yandex_ads_consent")) {
-            preferences.edit().remove("yandex_ads_consent").apply();
-        }
         if (preferences.getInt(VERSION_KEY, 0) != TEXT_VERSION
                 || preferences.getLong(TIMESTAMP_KEY, 0L) <= 0L) return State.UNKNOWN;
         String raw = preferences.getString(STATE_KEY, State.UNKNOWN.name());
@@ -57,7 +52,6 @@ public final class AdsConsentManager {
                 .putString(STATE_KEY, state.name())
                 .putInt(VERSION_KEY, TEXT_VERSION)
                 .putLong(TIMESTAMP_KEY, System.currentTimeMillis())
-                .remove("yandex_ads_consent")
                 .apply();
     }
 
@@ -135,13 +129,13 @@ public final class AdsConsentManager {
         addButton(activity, content, english ? "Accept" : "أوافق", () -> {
             saveChoice(activity, State.ACCEPTED);
             dialog.dismiss();
-            YandexAdsHelper.onConsentChanged(activity);
+            LevelPlayAdsManager.onConsentChanged(activity);
             if (onChoiceChanged != null) onChoiceChanged.run();
         });
         addButton(activity, content, english ? "Decline" : "أرفض", () -> {
             saveChoice(activity, State.DECLINED);
             dialog.dismiss();
-            YandexAdsHelper.onConsentChanged(activity);
+            LevelPlayAdsManager.onConsentChanged(activity);
             if (onChoiceChanged != null) onChoiceChanged.run();
         });
         addButton(activity, content, english ? "Privacy Policy" : "سياسة الخصوصية", () -> {

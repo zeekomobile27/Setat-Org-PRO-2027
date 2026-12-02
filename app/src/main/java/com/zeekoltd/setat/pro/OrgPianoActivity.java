@@ -61,7 +61,7 @@ public class OrgPianoActivity extends AppCompatActivity {
     public boolean engineReady = false;
     
     // 🚀 تهيئة الاعلانات
-    private YandexAdsHelper yandexAdsHelper;
+    private LevelPlayAdsManager adsManager;
 
     // 🚀 المتغيرات النصية لتخزين العناوين (Caching) للحفاظ عليها بعد مسح الملفات وتسريع التنقل
     private String cachedSound1Name = "string";
@@ -212,15 +212,15 @@ public class OrgPianoActivity extends AppCompatActivity {
         createGoldenFolder();
 
         // 🚀 تهيئة نظام الإعلانات وتحميل البانر فقط
-        yandexAdsHelper = YandexAdsHelper.getInstance(this);
-        yandexAdsHelper.setCurrentLanguage(currentLang);
+        adsManager = LevelPlayAdsManager.getInstance(this);
+        adsManager.setCurrentLanguage(currentLang);
         // Banner initialization is handled after this Activity is actually resumed.
 
         // 🚀 ربط زر هاتف الرجوع
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (yandexAdsHelper != null && yandexAdsHelper.isShowingAdDialog()) return;
+                if (adsManager != null && adsManager.isShowingAdDialog()) return;
                 goBackToMain();
             }
         });
@@ -282,11 +282,11 @@ public class OrgPianoActivity extends AppCompatActivity {
                 bannerContainer.setVisibility(View.GONE);
                 return;
             }
-            yandexAdsHelper = YandexAdsHelper.getInstance(this);
-            yandexAdsHelper.setCurrentLanguage(currentLang);
+            adsManager = LevelPlayAdsManager.getInstance(this);
+            adsManager.setCurrentLanguage(currentLang);
             if (bannerContainer.getChildCount() > 0
                     && bannerContainer.getChildAt(0) instanceof ImageView) {
-                yandexAdsHelper.loadBannerAd(bannerContainer, (ImageView) bannerContainer.getChildAt(0));
+                adsManager.loadBannerAd(bannerContainer, (ImageView) bannerContainer.getChildAt(0));
             }
         });
     }
@@ -306,8 +306,8 @@ public class OrgPianoActivity extends AppCompatActivity {
             destroyAudioEngineIfIdle(audioEngine);
             audioEngine = null;
         }
-        if (yandexAdsHelper != null) {
-            yandexAdsHelper.destroyBannerForOwner(this);
+        if (adsManager != null) {
+            adsManager.destroyBannerForOwner(this);
         }
         engineReady = false;
     }
@@ -714,11 +714,11 @@ public class OrgPianoActivity extends AppCompatActivity {
     }
 
     public void requestRewardedSetDownload(String fileUrl, String setName) {
-        if (yandexAdsHelper == null) {
-            yandexAdsHelper = YandexAdsHelper.getInstance(this);
-            yandexAdsHelper.setCurrentLanguage(currentLang);
+        if (adsManager == null) {
+            adsManager = LevelPlayAdsManager.getInstance(this);
+            adsManager.setCurrentLanguage(currentLang);
         }
-        YandexAdsHelper adsHelper = yandexAdsHelper;
+        LevelPlayAdsManager adsHelper = adsManager;
         adsHelper.showAdDialog(fileUrl, rewardedUrl -> {
             Activity owner = adsHelper.getActivity();
             if (owner instanceof OrgPianoActivity && !owner.isFinishing() && !owner.isDestroyed()) {

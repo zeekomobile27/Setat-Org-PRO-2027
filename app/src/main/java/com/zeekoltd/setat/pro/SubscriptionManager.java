@@ -131,7 +131,7 @@ public final class SubscriptionManager {
         proActive = active;
         mainHandler.post(() -> {
             for (StatusListener listener : listeners) listener.onStatusChanged(active);
-            if (active) YandexAdsHelper.destroyInstance();
+            if (active) LevelPlayAdsManager.destroyInstance();
         });
     }
 
