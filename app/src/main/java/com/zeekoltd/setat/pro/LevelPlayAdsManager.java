@@ -280,6 +280,7 @@ public final class LevelPlayAdsManager {
                     if (!current() || !adsAllowed()) return;
                     rewardedShowing = true;
                     dismissLoadingDialog();
+                    dismissRequestDialog();
                 });
             }
             @Override public void onAdDisplayFailed(@NonNull LevelPlayAdError error, @NonNull LevelPlayAdInfo info) {
