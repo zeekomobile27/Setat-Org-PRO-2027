@@ -86,33 +86,10 @@ dependencies {
     implementation 'com.vanniktech:emoji-google:0.24.1'
     implementation 'nl.dionsegijn:konfetti-xml:2.2.0'
 
-    // Official unified Yandex mediation build. Includes supported adapters transitively.
-    implementation('com.yandex.android:mobileads-mediation:8.7.0.0') {
-        // Omit only Chartboost and Moloco, which reference legacy ExoPlayer.
-        // Native Yandex adapters:
-        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-chartboost'
-        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-moloco'
-        // Additional adapters and SDK brought in by mobileads-extras:
-        exclude group: 'com.unity3d.ads-mediation', module: 'chartboost-adapter'
-        exclude group: 'com.unity3d.ads-mediation', module: 'moloco-adapter'
-        exclude group: 'com.chartboost', module: 'chartboost-sdk'
-
-        // Remove complete low-priority network integrations instead of overriding
-        // their consumer rules. Retain mobileads-extras and the primary adapters.
-        // AppLovin, Liftoff (Vungle), and VK (myTarget): both mediation paths.
-        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-applovin'
-        exclude group: 'com.unity3d.ads-mediation', module: 'applovin-adapter'
-        exclude group: 'com.applovin', module: 'applovin-sdk'
-        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-vungle'
-        exclude group: 'com.unity3d.ads-mediation', module: 'vungle-adapter'
-        exclude group: 'com.vungle', module: 'vungle-ads'
-        exclude group: 'com.yandex.ads.mediation', module: 'mobileads-mytarget'
-        exclude group: 'com.unity3d.ads-mediation', module: 'mytarget-adapter'
-        exclude group: 'com.my.target', module: 'mytarget-sdk'
-        // BidMachine enters through mobileads-extras / LevelPlay.
-        exclude group: 'com.unity3d.ads-mediation', module: 'bidmachine-adapter'
-        exclude group: 'io.bidmachine', module: 'ads'
-    }
+    // LevelPlay 9.8.0 with the official Unity Ads adapter only.
+    // Adapter 5.17.0 includes its compatible Unity Ads SDK 4.22.0 transitively.
+    implementation 'com.unity3d.ads-mediation:mediation-sdk:9.8.0'
+    implementation 'com.unity3d.ads-mediation:unityads-adapter:5.17.0'
 
 // AppMetrica Analytics
     implementation 'io.appmetrica.analytics:analytics:8.6.0'
